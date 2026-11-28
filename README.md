@@ -17,8 +17,10 @@ LAN routing, and the other commands talk to it over a control socket
 
 - OpenWrt 24.10 or newer with fw4 (nftables), on aarch64, ARMv7, x86_64,
   i386, MIPS or MIPS64. (ARMv5 and ARMv6 targets cannot run the ARMv7 build.)
-- About 40 MB of storage for the binary, and 128 MB of RAM or more. The sdk's
-  memory target is `memory_mb` (48 by default).
+- About 50 MB of storage (the binary is about 46 MB; a release download is
+  about 16 MB), so a router with large flash, NAND or a USB drive for the
+  overlay; and 128 MB of RAM or more. The sdk's memory target is `memory_mb`
+  (48 by default).
 - Packages: `kmod-tun`, `ip-full`, `ca-bundle`, `firewall4` (opkg installs
   them).
 
@@ -54,8 +56,8 @@ published release.
 
 ## Sign in
 
-Get an auth code from the URnetwork app or [ur.io](https://ur.io) (Account >
-Auth code), then on the router:
+Get an auth code from your URnetwork app or your account page on
+[ur.io](https://ur.io), then on the router:
 
 ```sh
 urnetwork login <auth code>

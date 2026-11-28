@@ -140,7 +140,7 @@ func (self *Cli) login(args []string) int {
 	if len(args) > 0 {
 		code = args[0]
 	} else {
-		fmt.Fprint(self.Stdout, "Auth code (from the URnetwork app or ur.io): ")
+		fmt.Fprint(self.Stdout, "Auth code (from your URnetwork app or account page): ")
 		line, _ := bufio.NewReader(self.Stdin).ReadString('\n')
 		code = line
 	}

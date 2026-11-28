@@ -53,7 +53,7 @@ define Package/urnetwork/description
   Routes all LAN clients, or the ones you choose, through URnetwork, a
   decentralized VPN, and can share the router's connection with the network
   (provider mode). The router's own traffic stays outside the tunnel.
-  Needs about 40 MB of storage and 128 MB of RAM.
+  Needs about 50 MB of storage and 128 MB of RAM.
 endef
 
 define Package/urnetwork/conffiles
