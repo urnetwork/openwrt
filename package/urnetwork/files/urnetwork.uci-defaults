@@ -1,0 +1,28 @@
+#!/bin/sh
+# SPDX-License-Identifier: MPL-2.0
+#
+# Adds the urnetwork firewall zone once: the tunnel device urnet0, masquerade
+# (IPv4 and IPv6) and MSS clamping out of it, nothing accepted in from it, and
+# forwarding from lan. Which LAN clients actually use the tunnel is the
+# daemon's policy routing; this only lets their traffic through fw4. The
+# package's removal deletes both sections.
+
+uci -q get firewall.urnetwork >/dev/null && exit 0
+
+uci -q batch <<'EOF'
+set firewall.urnetwork=zone
+set firewall.urnetwork.name='urnetwork'
+add_list firewall.urnetwork.device='urnet0'
+set firewall.urnetwork.input='REJECT'
+set firewall.urnetwork.output='ACCEPT'
+set firewall.urnetwork.forward='REJECT'
+set firewall.urnetwork.masq='1'
+set firewall.urnetwork.masq6='1'
+set firewall.urnetwork.mtu_fix='1'
+set firewall.urnetwork_lan=forwarding
+set firewall.urnetwork_lan.src='lan'
+set firewall.urnetwork_lan.dest='urnetwork'
+commit firewall
+EOF
+
+exit 0
