@@ -6,8 +6,9 @@
 #   VERSION=<yyyy.m.d>-<code> GOARCH=<arch> BIN=<urnetwork binary> OUT_DIR=<dir> scripts/make-ipk.sh
 #
 # writes
-#   urnetwork-openwrt-<version>-linux-<goarch>.tar.gz   the binary and LICENSE,
-#       which package/urnetwork/Makefile downloads by the sha256 in version.mk
+#   urnetwork-openwrt-<version>-linux-<goarch>.tar.gz   the binary, LICENSE and
+#       NOTICE, which package/urnetwork/Makefile downloads by the sha256 in
+#       version.mk
 #   urnetwork_<version>_<openwrt arch>.ipk              one per OpenWrt package
 #       architecture of that CPU family (opkg checks the architecture), with
 #       the same files and maintainer scripts the feed package installs
@@ -77,10 +78,11 @@ script() {
 mkdir -p "$work/tarball"
 cp "$BIN" "$work/tarball/urnetwork"
 cp "$here/LICENSE" "$work/tarball/LICENSE"
+cp "$here/NOTICE" "$work/tarball/NOTICE"
 chmod 0755 "$work/tarball/urnetwork"
-chmod 0644 "$work/tarball/LICENSE"
-TZ=UTC touch -t "$stamp" "$work/tarball/urnetwork" "$work/tarball/LICENSE"
-pack "$work/tarball" "$OUT_DIR/urnetwork-openwrt-$VERSION-linux-$GOARCH.tar.gz" urnetwork LICENSE
+chmod 0644 "$work/tarball/LICENSE" "$work/tarball/NOTICE"
+TZ=UTC touch -t "$stamp" "$work/tarball/urnetwork" "$work/tarball/LICENSE" "$work/tarball/NOTICE"
+pack "$work/tarball" "$OUT_DIR/urnetwork-openwrt-$VERSION-linux-$GOARCH.tar.gz" urnetwork LICENSE NOTICE
 
 # the package's files, as Package/urnetwork/install lays them out
 root="$work/root"
@@ -106,7 +108,7 @@ for arch in $arches; do
     echo "Source: https://github.com/urnetwork/openwrt"
     echo "SourceName: urnetwork"
     echo "License: MPL-2.0"
-    echo "LicenseFiles: LICENSE"
+    echo "LicenseFiles: LICENSE NOTICE"
     echo "Section: net"
     echo "SourceDateEpoch: $epoch"
     echo "URL: https://ur.io"

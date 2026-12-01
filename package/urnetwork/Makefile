@@ -19,7 +19,7 @@ PKG_NAME:=urnetwork
 include ./version.mk
 
 PKG_LICENSE:=MPL-2.0
-PKG_LICENSE_FILES:=LICENSE
+PKG_LICENSE_FILES:=LICENSE NOTICE
 PKG_MAINTAINER:=URnetwork <support@ur.io>
 
 URNETWORK_GOARCH:=$(strip \

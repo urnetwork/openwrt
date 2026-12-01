@@ -167,7 +167,7 @@ VERSION=<version> GOARCH=mipsle BIN=urnetwork OUT_DIR=out scripts/make-ipk.sh
 ```
 
 `scripts/make-ipk.sh` writes `urnetwork-openwrt-<version>-linux-<goarch>.tar.gz`
-(the binary and LICENSE, which the feed downloads) and
+(the binary, LICENSE and NOTICE, which the feed downloads) and
 `urnetwork_<version>_<arch>.ipk` for these package architectures
 (`OPENWRT_ARCHES` overrides them):
 
