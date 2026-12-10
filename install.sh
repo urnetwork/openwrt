@@ -44,8 +44,8 @@ main() {
 	# P-256 public key's DER (apk), the body of its PEM file. Until both are
 	# set the feed is not open, and the script refuses.
 	feed_base='https://apt.ur.io/openwrt'
-	usign_key=''
-	apk_key=''
+	usign_key='RWRaHf6v8+iHQ+2ZSY24hHk37lOJ0c3OP/hgeQA8GDnHL4y1plXBYdQa'
+	apk_key='MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAQCBQLK5drIwhyQ9orpyu3PPr3LFLFWklf+ehv3IzUA1FMdk2vBsCPqsDtif71TPiTri5rQTJ+pVj60wdSHLxQ=='
 
 	set -u
 	umask 022
