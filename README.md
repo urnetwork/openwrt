@@ -28,6 +28,70 @@ LAN routing, and the other commands talk to it over a control socket
 
 ## Install
 
+On the router, over SSH:
+
+```sh
+wget -qO- https://ur.io/install/openwrt.sh | sh
+```
+
+The installer ([install.sh](install.sh); ur.io serves a copy) finds the
+router's package manager (apk on OpenWrt 25.12 and the snapshots, opkg on
+24.10) and its package architecture, adds URnetwork's signed package feed and
+its key the OpenWrt way, and installs `urnetwork` from the feed with that
+package manager, which checks the feed's signature and the package's checksum
+as it does for OpenWrt's own packages. Then it asks for an auth code and signs
+the router in, and asks what the router should do, with no answer
+preselected: LAN VPN, provider, both or neither. It refuses, with a plain
+message and nothing installed, when the feed's signature does not verify
+against the key it carries.
+
+For a scripted install, the auth code and the mode go after `sh -s --`
+(`--mode` is `lan-vpn`, `provider`, `both` or `neither`):
+
+```sh
+wget -qO- https://ur.io/install/openwrt.sh | sh -s -- --auth-code <auth code> --mode lan-vpn
+```
+
+With no terminal and no `--mode`, the mode is `neither` (nothing routed or
+shared, as in the apps), and the installer says how to change it. The feed
+opens with the first release published to it; until then the installer says
+so, and the packages install by hand as below.
+
+### The signed package feed
+
+`https://apt.ur.io/openwrt` (`router/feed.go`), one directory per package
+architecture:
+
+| | |
+|---|---|
+| `opkg/<arch>/` | `Packages`, `Packages.gz`, `Packages.sig` (usign, Ed25519) and the `.ipk` |
+| `apk/<arch>/` | `packages.adb` (the apk v3 index, signed with an ECDSA P-256 key) and the `.apk` |
+
+The URnetwork release program publishes each release there from the
+nightly's packages, after checking them against GitHub's digests and the
+build machine's signed `BUILDER-SHA256SUMS`, and only when the installer and
+this package pin its keys. The package adds the same feed and key after every
+install and upgrade (`urnetwork feed setup`, from its postinst: on opkg
+`/etc/opkg/urnetwork.conf` and `/etc/opkg/keys/<key number>`, on apk
+`/etc/apk/repositories.d/urnetwork.list` and `/etc/apk/keys/urnetwork.pem`),
+so a package installed by hand updates from the feed as well; removing the
+package takes them away (`urnetwork feed remove`).
+
+### Updates
+
+A daily job in root's crontab runs `urnetwork update --auto`: the package
+manager reads only the URnetwork feed's index, checks its signature, and
+upgrades only `urnetwork` (when a new version needs a package that is not
+installed yet, it reads every feed and tries again). The daemon restarts on
+the new version and keeps its settings and sign-in. `urnetwork update` does
+it now. To stop the daily update:
+
+```sh
+urnetwork set auto-update off
+```
+
+### By hand
+
 Every nightly release in
 [urnetwork/build](https://github.com/urnetwork/build/releases) carries the
 packages, one per OpenWrt package architecture: `urnetwork_<version>_<arch>.apk`
@@ -94,9 +158,33 @@ The sign-in and the router's device identity are kept in `/etc/urnetwork`
 
 ## Settings
 
-UCI, `/etc/config/urnetwork`, section `main`; after a change run
-`uci commit urnetwork` (LuCI's Save & Apply does it), which restarts the
-daemon.
+What the router does:
+
+```sh
+urnetwork mode lan-vpn     # route the LAN through URnetwork
+urnetwork mode provider    # share this router's connection
+urnetwork mode both
+urnetwork mode neither     # the default
+urnetwork mode             # the current mode
+```
+
+One setting at a time (`urnetwork set help` lists them):
+
+```sh
+urnetwork set vpn on|off
+urnetwork set provide never|network|always
+urnetwork set location de          # or best
+urnetwork set kill-switch on|off
+urnetwork set ipv6 block|tunnel
+urnetwork set auto-update on|off
+```
+
+Both write UCI with the router's `uci`, commit, and reload the service, so a
+change applies at once. The settings are UCI, `/etc/config/urnetwork`, section
+`main`. After a change with `uci` itself, run `uci commit urnetwork` and then
+`/etc/init.d/urnetwork reload`: a commit from a shell only writes the file and
+does not reload the daemon (LuCI's Save & Apply reloads it). The reload
+restarts the daemon when its configuration changed.
 
 | Option | Default | |
 |---|---|---|
@@ -109,25 +197,25 @@ daemon.
 | `kill_switch` | `0` | keep routed clients off the internet while the tunnel is down |
 | `ipv6` | `block` | routed clients' IPv6: `block` or `tunnel` |
 | `provide_mode` | `never` | share this connection: `never`, `network` (your own devices) or `always` |
+| `auto_update` | `1` | install new versions from the signed feed, daily |
 | `state_dir` | `/etc/urnetwork` | sign-in and identity |
 | `memory_mb` | `48` | the sdk's memory target |
 
 Route the whole LAN:
 
 ```sh
-uci set urnetwork.main.vpn=1
-uci commit urnetwork
+urnetwork set vpn on
 ```
 
 Route two devices only, one by address and one by MAC (which also covers its
 IPv6):
 
 ```sh
-uci set urnetwork.main.vpn=1
 uci set urnetwork.main.lan_mode=selected
 uci add_list urnetwork.main.client=192.168.1.23
 uci add_list urnetwork.main.client=aa:bb:cc:dd:ee:ff
 uci commit urnetwork
+urnetwork set vpn on
 ```
 
 ## How the routing works
@@ -173,8 +261,9 @@ apk del urnetwork        # OpenWrt 25.12 and snapshots
 opkg remove urnetwork    # OpenWrt 24.10
 ```
 
-The service stops, any kill switch routing is lifted and the firewall zone
-is removed. `/etc/urnetwork` (the sign-in) stays until you delete it.
+The service stops, any kill switch routing is lifted, the firewall zone is
+removed, and so are the package feed, its key and the daily update.
+`/etc/urnetwork` (the sign-in) stays until you delete it.
 
 ## Development
 
@@ -182,7 +271,16 @@ is removed. `/etc/urnetwork` (the sign-in) stays until you delete it.
 ./test.sh                     # what the nightly runs: go vet, go test, and the arm64 release, packed and checked
 go test ./...                 # with sibling checkouts of sdk, connect, glog, quic-go, goidenticons, gvisor
 tests/openwrt-rootfs.sh       # install, upgrade and removal on OpenWrt 24.10 (opkg), 25.12 and a snapshot (apk), in Docker
+tests/openwrt-installer.sh    # install.sh end to end on OpenWrt 24.10 and 25.12, against a test feed signed with throwaway keys
 ```
+
+`tests/openwrt-installer.sh` serves a feed laid out and signed as the real
+one (`tests/make-test-feed.sh`, with throwaway keys) and test copies of
+`install.sh` (only its three pin lines differ) from a container, and checks
+a fresh install with the prompts on a real terminal (`tests/tty-driver.py`),
+with flags, and with neither; refusals of an index signed by another key, an
+index changed after signing and a package that is not the index's, each
+leaving nothing installed; and an update through the package manager.
 
 The nightly ([urnetwork/build](https://github.com/urnetwork/build)
 `all/run.sh`) builds and packs every architecture with
