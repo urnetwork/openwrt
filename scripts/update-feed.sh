@@ -17,6 +17,8 @@ case "$vc" in
   *) echo "update-feed: $vc is not <yyyy.m.d>-<code>" >&2; exit 2 ;;
 esac
 here="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scripts/openwrt-arches.sh
+. "$here/scripts/openwrt-arches.sh"
 sums="$(curl -fsSL "https://github.com/urnetwork/openwrt/releases/download/v$vc/SHA256SUMS")"
 
 {
@@ -25,7 +27,7 @@ sums="$(curl -fsSL "https://github.com/urnetwork/openwrt/releases/download/v$vc/
   echo "PKG_RELEASE:=${vc##*-}"
   echo
   echo "# sha256 of urnetwork-openwrt-<version>-<code>-linux-<goarch>.tar.gz"
-  for goarch in arm64 arm amd64 386 mipsle mips mips64le mips64; do
+  for goarch in $OPENWRT_GOARCHES; do
     sum="$(printf '%s\n' "$sums" | awk -v f="urnetwork-openwrt-$vc-linux-$goarch.tar.gz" '$2 == f { print $1 }')"
     case "$sum" in
       [0-9a-f]*) [ "${#sum}" -eq 64 ] || { echo "update-feed: bad sha256 for $goarch" >&2; exit 1; } ;;
