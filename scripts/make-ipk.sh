@@ -43,13 +43,15 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/make-ipk.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$OUT_DIR"
 
-# pack <dir> <out.tar.gz> <entries...>: deterministic, owned by root
+# pack <dir> <out.tar.gz> <entries...>: deterministic, owned by root, and each
+# entry once (without --no-recursion, bsdtar added ./usr, ./usr/bin and
+# ./usr/bin/urnetwork each with everything below it: the binary three times)
 pack() {
   local dir="$1" out="$2"
   shift 2
   if tar --version 2>/dev/null | grep -q bsdtar; then
     (cd "$dir" && COPYFILE_DISABLE=1 tar --uid 0 --gid 0 --uname root --gname root --no-xattrs --no-acls --no-fflags \
-      -cf - "$@" | gzip -n -9 > "$out")
+      --no-recursion -cf - "$@" | gzip -n -9 > "$out")
   else
     (cd "$dir" && tar --owner=0 --group=0 --numeric-owner --mtime="@$epoch" --no-recursion -cf - "$@" | gzip -n -9 > "$out")
   fi
