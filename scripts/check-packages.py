@@ -136,13 +136,19 @@ def check_binary(goarch, path, version):
     return data
 
 
-def members(archive):
-    return {m.name[2:] if m.name.startswith("./") else m.name: m for m in archive.getmembers()}
+def members(archive, label):
+    """name -> member, refusing a name the archive holds twice"""
+    result = {}
+    for member in archive.getmembers():
+        name = (member.name[2:] if member.name.startswith("./") else member.name).rstrip("/")
+        check(name not in result, f"{label} holds {name} twice")
+        result[name] = member
+    return result
 
 
 def check_tarball(path, binary):
     with tarfile.open(path, "r:gz") as archive:
-        entries = members(archive)
+        entries = members(archive, path.name)
         check(sorted(entries) == ["LICENSE", "NOTICE", "urnetwork"], f"{path.name} holds {sorted(entries)}")
         for name, entry in entries.items():
             check(entry.isfile() and entry.uid == 0 and entry.gid == 0, f"{path.name}: {name} is not a file owned by root")
@@ -164,11 +170,11 @@ def check_files(name, files, binary):
 
 def check_ipk(path, version, arch, depends, binary):
     with tarfile.open(path, "r:gz") as outer:
-        entries = members(outer)
+        entries = members(outer, path.name)
         check(sorted(entries) == ["control.tar.gz", "data.tar.gz", "debian-binary"], f"{path.name} holds {sorted(entries)}")
         check(outer.extractfile(entries["debian-binary"]).read() == b"2.0\n", f"{path.name}: debian-binary is not 2.0")
         with tarfile.open(fileobj=io.BytesIO(outer.extractfile(entries["control.tar.gz"]).read()), mode="r:gz") as control:
-            parts = members(control)
+            parts = members(control, path.name + " control.tar.gz")
             check(sorted(parts) == ["conffiles", "control", "postinst", "postinst-pkg", "prerm", "prerm-pkg"], f"{path.name}: control holds {sorted(parts)}")
             fields = {}
             for line in control.extractfile(parts["control"]).read().decode().splitlines():
@@ -182,7 +188,7 @@ def check_ipk(path, version, arch, depends, binary):
             check(control.extractfile(parts["conffiles"]).read() == b"/etc/config/urnetwork\n", f"{path.name}: conffiles differ")
         with tarfile.open(fileobj=io.BytesIO(outer.extractfile(entries["data.tar.gz"]).read()), mode="r:gz") as data:
             files = {name: (entry.mode & 0o7777, data.extractfile(entry).read())
-                     for name, entry in members(data).items() if entry.isfile()}
+                     for name, entry in members(data, path.name + " data.tar.gz").items() if entry.isfile()}
             check(all(entry.uid == 0 and entry.gid == 0 for entry in data.getmembers()), f"{path.name}: a file is not owned by root")
             check(sorted(files) == sorted(FILES), f"{path.name} holds {sorted(files)}")
             check_files(path.name, files, binary)
