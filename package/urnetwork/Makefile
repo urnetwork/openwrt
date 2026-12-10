@@ -80,12 +80,16 @@ define Package/urnetwork/install
 	$(INSTALL_DATA) ./files/urnetwork.keep $(1)/lib/upgrade/keep.d/urnetwork
 endef
 
-# After the default steps (the uci-defaults zone, enabling the service):
-# reload fw4 so the zone applies at once on a running router.
+# With the default steps (the uci-defaults zone, enabling and starting the
+# service): reload fw4 so the zone applies at once on a running router. On an
+# upgrade, restart a daemon that is still running so it runs the new binary:
+# apk runs no script of the package it replaces, so nothing stopped it, and
+# procd leaves an unchanged instance running.
 define Package/urnetwork/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 /etc/init.d/firewall reload >/dev/null 2>&1
+[ "$${PKG_UPGRADE}" = "1" ] && /etc/init.d/urnetwork running >/dev/null 2>&1 && /etc/init.d/urnetwork restart >/dev/null 2>&1
 exit 0
 endef
 

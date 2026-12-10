@@ -15,24 +15,49 @@ LAN routing, and the other commands talk to it over a control socket
 
 ## Requirements
 
-- OpenWrt 24.10 or newer with fw4 (nftables), on aarch64, ARMv7, x86_64,
-  i386, MIPS or MIPS64. (ARMv5 and ARMv6 targets cannot run the ARMv7 build.)
+- OpenWrt 24.10 or newer with fw4 (nftables), including 25.12 and the
+  snapshots, on aarch64, ARMv7, x86_64, i386, MIPS or MIPS64. (ARMv5 and
+  ARMv6 targets cannot run the ARMv7 build, nor can `arm_cortex-a9`, whose
+  bcm53xx routers have no FPU.)
 - About 50 MB of storage (the binary is about 46 MB; a release download is
   about 16 MB), so a router with large flash, NAND or a USB drive for the
   overlay; and 128 MB of RAM or more. The sdk's memory target is `memory_mb`
   (48 by default).
-- Packages: `kmod-tun`, `ip-full`, `ca-bundle`, `firewall4` (opkg installs
-  them).
+- Packages: `kmod-tun`, `ip-full`, `ca-bundle`, `firewall4` (apk or opkg
+  installs them).
 
 ## Install
 
-From a release (`urnetwork_<version>_<arch>.ipk`; `opkg print-architecture`
-shows the router's architecture):
+Every nightly release in
+[urnetwork/build](https://github.com/urnetwork/build/releases) carries the
+packages, one per OpenWrt package architecture: `urnetwork_<version>_<arch>.apk`
+for OpenWrt 25.12 and the snapshots, whose package manager is apk, and
+`urnetwork_<version>_<arch>.ipk` for OpenWrt 24.10 (opkg). The release's
+signed `BUILDER-SHA256SUMS` lists their sha256.
+
+On OpenWrt 25.12 or a snapshot, `cat /etc/apk/arch` shows the router's
+architecture (for example `aarch64_generic`). Download that package to the
+router, or copy it there from a computer (`scp -O <file> root@<router>:/tmp/`),
+and install it. The packages are not signed with an OpenWrt key, so apk needs
+`--allow-untrusted`; `sha256sum` of the file should match its line in the
+release's `BUILDER-SHA256SUMS`.
+
+```sh
+wget -O /tmp/urnetwork.apk https://github.com/urnetwork/build/releases/download/v<version>/urnetwork_<version>_<arch>.apk
+sha256sum /tmp/urnetwork.apk
+apk update
+apk add --allow-untrusted /tmp/urnetwork.apk
+```
+
+On OpenWrt 24.10, `opkg print-architecture` shows the architecture:
 
 ```sh
 opkg update
 opkg install ./urnetwork_<version>_<arch>.ipk
 ```
+
+A newer package installs over an older one the same way; the daemon restarts
+on the new binary and `/etc/config/urnetwork` keeps your settings.
 
 The package adds the `urnetwork` firewall zone (the tunnel device `urnet0`,
 masquerading and MSS clamping, nothing accepted in from it) with forwarding
@@ -144,7 +169,8 @@ its WAN takes no inbound connections).
 ## Uninstall
 
 ```sh
-opkg remove urnetwork
+apk del urnetwork        # OpenWrt 25.12 and snapshots
+opkg remove urnetwork    # OpenWrt 24.10
 ```
 
 The service stops, any kill switch routing is lifted and the firewall zone
@@ -153,34 +179,41 @@ is removed. `/etc/urnetwork` (the sign-in) stays until you delete it.
 ## Development
 
 ```sh
+./test.sh                     # what the nightly runs: go vet, go test, and the arm64 release, packed and checked
 go test ./...                 # with sibling checkouts of sdk, connect, glog, quic-go, goidenticons, gvisor
-tests/openwrt-rootfs.sh       # the package in an OpenWrt 24.10 container (Docker)
+tests/openwrt-rootfs.sh       # install, upgrade and removal on OpenWrt 24.10 (opkg), 25.12 and a snapshot (apk), in Docker
 ```
 
-Build a binary (the release builds every architecture this way, then packs it
-with `scripts/make-ipk.sh`):
+The nightly ([urnetwork/build](https://github.com/urnetwork/build)
+`all/run.sh`) builds and packs every architecture with
+`scripts/build-release.sh`, checks the files with `scripts/check-packages.py`
+and attaches them to its release:
 
 ```sh
-CGO_ENABLED=0 GOOS=linux GOARCH=mipsle GOMIPS=softfloat \
-  go build -trimpath -ldflags "-w -s -X main.Version=<version>" -o urnetwork ./cmd/urnetwork
-VERSION=<version> GOARCH=mipsle BIN=urnetwork OUT_DIR=out scripts/make-ipk.sh
+VERSION=<yyyy.m.d>-<code> OUT_DIR=out scripts/build-release.sh            # every GOARCH below
+VERSION=<yyyy.m.d>-<code> OUT_DIR=out scripts/build-release.sh mipsle     # some of them
 ```
 
-`scripts/make-ipk.sh` writes `urnetwork-openwrt-<version>-linux-<goarch>.tar.gz`
-(the binary, LICENSE and NOTICE, which the feed downloads) and
-`urnetwork_<version>_<arch>.ipk` for these package architectures
-(`OPENWRT_ARCHES` overrides them):
+For each GOARCH it builds the static binary (`CGO_ENABLED=0`, `-trimpath`,
+`-X main.Version=<version>`), then `scripts/make-ipk.sh` writes
+`urnetwork-openwrt-<version>-linux-<goarch>.tar.gz` (the binary, LICENSE and
+NOTICE, which the feed downloads) and the `.ipk` files, and
+`scripts/make-apk.sh` writes the `.apk` files (APK v3, version
+`<yyyy.m.d>-r<code>`, made by `apk mkpkg` in a pinned Alpine container, so it
+needs Docker). Both pack the same files and scripts as the feed package, one
+package per OpenWrt package architecture (`scripts/openwrt-arches.sh`;
+`OPENWRT_ARCHES` overrides them):
 
 | GOARCH | OpenWrt package architectures |
 |---|---|
-| `arm64` | `aarch64_cortex-a53`, `aarch64_cortex-a72`, `aarch64_generic` |
-| `arm` (GOARM=7) | `arm_cortex-a7`, `arm_cortex-a7_neon-vfpv4`, `arm_cortex-a9`, `arm_cortex-a9_vfpv3-d16`, `arm_cortex-a15_neon-vfpv4` |
+| `arm64` | `aarch64_cortex-a53`, `aarch64_cortex-a72`, `aarch64_cortex-a76`, `aarch64_generic` |
+| `arm` (GOARM=7) | `arm_cortex-a5_vfpv4`, `arm_cortex-a7`, `arm_cortex-a7_neon-vfpv4`, `arm_cortex-a7_vfpv4`, `arm_cortex-a8_vfpv3`, `arm_cortex-a9_neon`, `arm_cortex-a9_vfpv3-d16`, `arm_cortex-a15_neon-vfpv4` |
 | `amd64` | `x86_64` |
 | `386` | `i386_pentium4` |
-| `mipsle` (softfloat) | `mipsel_24kc`, `mipsel_74kc` |
-| `mips` (softfloat) | `mips_24kc` |
+| `mipsle` (softfloat) | `mipsel_24kc`, `mipsel_24kc_24kf`, `mipsel_74kc`, `mipsel_mips32` |
+| `mips` (softfloat) | `mips_24kc`, `mips_4kec`, `mips_mips32` |
 | `mips64le` (softfloat) | `mips64el_mips64r2` |
-| `mips64` (softfloat) | `mips64_octeonplus` |
+| `mips64` (softfloat) | `mips64_mips64r2`, `mips64_octeonplus` |
 
 ## License
 

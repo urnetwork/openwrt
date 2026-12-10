@@ -2,3 +2,4 @@
 /out/
 *.ipk
 *.tar.gz
+__pycache__/

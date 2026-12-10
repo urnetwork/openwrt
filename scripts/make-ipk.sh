@@ -13,13 +13,16 @@
 #       architecture of that CPU family (opkg checks the architecture), with
 #       the same files and maintainer scripts the feed package installs
 #
-# OPENWRT_ARCHES overrides the package architectures. Every file gets a time
-# derived from the release code, so the same input packs the same bytes.
-# OpenWrt 25 (apk) builds from the feed Makefile instead.
+# OPENWRT_ARCHES overrides the package architectures (scripts/openwrt-arches.sh
+# lists them). Every file gets a time derived from the release code, so the
+# same input packs the same bytes. OpenWrt 25.12 and later install apk
+# packages instead: scripts/make-apk.sh.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 package="$here/package/urnetwork"
+# shellcheck source=scripts/openwrt-arches.sh
+. "$here/scripts/openwrt-arches.sh"
 
 : "${VERSION:?VERSION=<yyyy.m.d>-<code>}" "${GOARCH:?GOARCH=<go arch>}" "${BIN:?BIN=<binary>}" "${OUT_DIR:?OUT_DIR=<dir>}"
 if ! [[ "$VERSION" =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}-[0-9]+$ ]]; then
@@ -28,20 +31,7 @@ if ! [[ "$VERSION" =~ ^[0-9]{4}\.[0-9]{1,2}\.[0-9]{1,2}-[0-9]+$ ]]; then
 fi
 [ -f "$BIN" ] || { echo "make-ipk: no binary $BIN" >&2; exit 1; }
 
-default_arches() {
-  case "$1" in
-    arm64) echo "aarch64_cortex-a53 aarch64_cortex-a72 aarch64_generic" ;;
-    arm) echo "arm_cortex-a7 arm_cortex-a7_neon-vfpv4 arm_cortex-a9 arm_cortex-a9_vfpv3-d16 arm_cortex-a15_neon-vfpv4" ;;
-    amd64) echo "x86_64" ;;
-    386) echo "i386_pentium4" ;;
-    mipsle) echo "mipsel_24kc mipsel_74kc" ;;
-    mips) echo "mips_24kc" ;;
-    mips64le) echo "mips64el_mips64r2" ;;
-    mips64) echo "mips64_octeonplus" ;;
-    *) return 1 ;;
-  esac
-}
-arches="${OPENWRT_ARCHES:-$(default_arches "$GOARCH" || true)}"
+arches="${OPENWRT_ARCHES:-$(openwrt_arches "$GOARCH" || true)}"
 [ -n "$arches" ] || { echo "make-ipk: no OpenWrt architectures for GOARCH=$GOARCH" >&2; exit 2; }
 
 code="${VERSION##*-}"
