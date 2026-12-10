@@ -36,15 +36,17 @@ for OpenWrt 25.12 and the snapshots, whose package manager is apk, and
 signed `BUILDER-SHA256SUMS` lists their sha256.
 
 On OpenWrt 25.12 or a snapshot, `cat /etc/apk/arch` shows the router's
-architecture (for example `aarch64_generic`). Download that package and
-install it; the packages are not signed with an OpenWrt key, so apk needs
-`--allow-untrusted`:
+architecture (for example `aarch64_generic`). Download that package to the
+router, or copy it there from a computer (`scp -O <file> root@<router>:/tmp/`),
+and install it. The packages are not signed with an OpenWrt key, so apk needs
+`--allow-untrusted`; `sha256sum` of the file should match its line in the
+release's `BUILDER-SHA256SUMS`.
 
 ```sh
-cd /tmp
-wget https://github.com/urnetwork/build/releases/download/v<version>/urnetwork_<version>_<arch>.apk
+wget -O /tmp/urnetwork.apk https://github.com/urnetwork/build/releases/download/v<version>/urnetwork_<version>_<arch>.apk
+sha256sum /tmp/urnetwork.apk
 apk update
-apk add --allow-untrusted ./urnetwork_<version>_<arch>.apk
+apk add --allow-untrusted /tmp/urnetwork.apk
 ```
 
 On OpenWrt 24.10, `opkg print-architecture` shows the architecture:
