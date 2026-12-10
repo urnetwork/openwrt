@@ -172,11 +172,19 @@ main() {
 			say '-----END PUBLIC KEY-----'
 		} >"$tmp/keys/urnetwork.pem" || refuse "cannot write to $tmp"
 		# apk offers a package from an index only when its signature verifies;
-		# here with the pinned key alone
-		apk --keys-dir "$tmp/keys" --repositories-file /dev/null --repository "$feed" policy urnetwork >"$tmp/policy" 2>&1
+		# here with the pinned key alone. apk reads a remote index only from
+		# its cache, which update fills.
+		feed_only() {
+			apk --keys-dir "$tmp/keys" --repositories-file /dev/null --repository "$feed" "$@"
+		}
+		feed_only update >"$tmp/check.log" 2>&1
+		feed_only policy urnetwork >"$tmp/policy" 2>&1
 		if ! offers "$tmp/policy" "$feed"; then
-			show "$tmp/policy"
-			refuse "the feed's index for $arch does not verify against the pinned key, or cannot be downloaded: refused"
+			show "$tmp/check.log"
+			if grep -q 'UNTRUSTED' "$tmp/check.log" "$tmp/policy"; then
+				refuse "the feed's index does not verify against the pinned key, so it is not URnetwork's: refused"
+			fi
+			refuse "cannot download $feed: URnetwork may have no package for $arch, or the router cannot reach $feed_base"
 		fi
 
 		key_file=/etc/apk/keys/urnetwork.pem
@@ -208,40 +216,54 @@ main() {
 		refuse "cannot write $key_file and $feed_file"
 	}
 
+	# A download that fails on the way (a router's uplink, a mirror) is tried
+	# again: the lists are read again and the install repeated, three times
+	# in all. A package that does not match the signed index fails each time.
 	if [ "$pm" = opkg ]; then
-		say "Updating the package lists (opkg update)..."
 		# opkg's status counts any feed it could not reach; the URnetwork
 		# feed's own list is checked instead: opkg deletes it when its
 		# signature does not verify
-		opkg update >"$tmp/update.log" 2>&1
 		lists_dir=$(awk '$1 == "lists_dir" { print $3 }' /etc/opkg.conf 2>/dev/null)
-		if [ ! -s "${lists_dir:-/var/opkg-lists}/urnetwork" ]; then
-			show "$tmp/update.log"
-			undo
-			refuse "opkg refused the URnetwork feed's index: its signature did not verify"
-		fi
-		say "Installing urnetwork (opkg install urnetwork)..."
-		if ! opkg install urnetwork >"$tmp/install.log" 2>&1 || ! installed; then
-			show "$tmp/install.log"
-			undo
-			fail "opkg did not install urnetwork (above); a package whose checksum does not match the signed index is refused"
-		fi
+		update_lists() {
+			say "Updating the package lists (opkg update)..."
+			opkg update >"$tmp/update.log" 2>&1
+			[ -s "${lists_dir:-/var/opkg-lists}/urnetwork" ]
+		}
+		install_package() {
+			say "Installing urnetwork (opkg install urnetwork)..."
+			opkg install urnetwork >"$tmp/install.log" 2>&1 && installed
+		}
 	else
-		say "Updating the package lists (apk update)..."
-		apk update >"$tmp/update.log" 2>&1
-		apk policy urnetwork >"$tmp/policy" 2>&1
-		if ! offers "$tmp/policy" "$feed"; then
-			show "$tmp/update.log"
-			undo
-			refuse "apk refused the URnetwork feed's index: its signature did not verify"
-		fi
-		say "Installing urnetwork (apk add urnetwork)..."
-		if ! apk add --upgrade urnetwork >"$tmp/install.log" 2>&1 || ! installed; then
+		update_lists() {
+			say "Updating the package lists (apk update)..."
+			apk update >"$tmp/update.log" 2>&1
+			apk policy urnetwork >"$tmp/policy" 2>&1
+			offers "$tmp/policy" "$feed"
+		}
+		install_package() {
+			say "Installing urnetwork (apk add urnetwork)..."
+			apk add --upgrade urnetwork >"$tmp/install.log" 2>&1 && installed
+		}
+	fi
+	tries=1
+	while :; do
+		if ! update_lists; then
+			if [ "$tries" -ge 3 ]; then
+				show "$tmp/update.log"
+				undo
+				refuse "$pm could not download the URnetwork feed's index, or refused it because its signature did not verify (above)"
+			fi
+		elif install_package; then
+			break
+		elif [ "$tries" -ge 3 ]; then
 			show "$tmp/install.log"
 			undo
-			fail "apk did not install urnetwork (above); a package that does not match the signed index is refused"
+			fail "$pm did not install urnetwork (above); a package that does not match the signed index is refused"
 		fi
-	fi
+		tries=$((tries + 1))
+		say "Trying again in 10 seconds ($tries of 3)..."
+		sleep 10
+	done
 	command -v urnetwork >/dev/null 2>&1 || fail "the package is installed, yet there is no urnetwork command"
 	version=$(urnetwork version 2>/dev/null)
 	say "URnetwork $version is installed. It updates itself from the signed feed every day (urnetwork set auto-update off stops that)."

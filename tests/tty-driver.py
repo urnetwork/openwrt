@@ -99,11 +99,11 @@ def main(argv):
         if got is False:
             print("\ntty-driver: the command did not end", file=sys.stderr)
             status = 124
-    if not ended:
-        done, _ = os.waitpid(pid, os.WNOHANG)
-        if done == 0:
+    done, wait_status = os.waitpid(pid, os.WNOHANG)
+    if done == 0:
+        if not ended:
             os.kill(pid, signal.SIGKILL)
-    _, wait_status = os.waitpid(pid, 0)
+        _, wait_status = os.waitpid(pid, 0)
     if status:
         return status
     return os.waitstatus_to_exitcode(wait_status)

@@ -21,8 +21,9 @@
 #   3. a fresh install with neither flags nor a terminal: not signed in, and
 #      the mode is neither, the apps' default, with one line on changing it;
 #   4. refusals, each leaving nothing installed and no feed or key behind: an
-#      index signed by another key, an index changed after signing, and a
-#      package whose bytes differ from the signed index's;
+#      index signed by another key, an index changed after signing (both "does
+#      not verify"), a package whose bytes differ from the signed index's, and
+#      a feed that is not there ("cannot download", not "does not verify");
 #   5. updates through the package manager: a newer version in the feed is
 #      installed by `urnetwork update --auto` (the daily job), except while
 #      `urnetwork set auto-update off`; the package keeps the feed, its key and
@@ -115,7 +116,8 @@ cp "$work/pkg/urnetwork_${v2}_aarch64_generic.ipk" "$www/bad-package/openwrt/opk
 cp "$work/pkg/urnetwork_${v2}_aarch64_generic.apk" "$www/bad-package/openwrt/apk/aarch64_generic/urnetwork-${v1%-*}-r${v1##*-}.apk"
 
 # the test copies of the installer: install.sh with its three pins replaced
-for feed in good bad-key bad-index bad-package; do
+# (missing: a feed the server does not have)
+for feed in good bad-key bad-index bad-package missing; do
   FEED="http://feed/$feed/openwrt" USIGN_KEY="$usign_key" APK_KEY="$apk_key" python3 -I - "$here/install.sh" "$www/install/$feed.sh" <<'EOF'
 import os, sys
 src, dst = sys.argv[1], sys.argv[2]
@@ -136,8 +138,21 @@ done
 echo "== feed server"
 docker network create "$net" >/dev/null
 containers+=("urnetwork-feed-$id")
+# on IPv6 too: the network has it, and uclient-fetch connects to the AAAA
 docker run -d --name "urnetwork-feed-$id" --network "$net" --network-alias feed --platform "$platform" \
-  -v "$www:/www:ro" "$(image_for 24.10.8)" /usr/sbin/uhttpd -f -p 0.0.0.0:80 -h /www >/dev/null
+  -v "$www:/www:ro" "$(image_for 24.10.8)" /usr/sbin/uhttpd -f -p 0.0.0.0:80 -p '[::]:80' -h /www >/dev/null
+# `wget | sh` runs nothing, and exits 0, when the download fails: the server
+# must answer before any test counts
+ready=
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  if [ "$(docker run --rm --network "$net" --platform "$platform" "$(image_for 24.10.8)" \
+    /bin/sh -c 'wget -qO- http://feed/install/good.sh | head -n 1')" = "#!/bin/sh" ]; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+[ -n "$ready" ] || { echo "openwrt-installer: the feed server does not answer"; exit 1; }
 
 # start <release> <name>: a fresh router, kept running for docker exec; its
 # name is in $started
@@ -176,10 +191,12 @@ expect_state() {
   local label="$1" got="$2" kv
   shift 2
   for kv in "$@"; do
-    if printf '%s\n' "$got" | grep -qxF -- "$kv"; then
+    # a here-string, not a pipe: grep -q stops reading at a match, and a
+    # printf still writing then fails the pipeline under pipefail
+    if grep -qxF -- "$kv" <<<"$got"; then
       pass "$label: $kv"
     else
-      fail_check "$label: want $kv, have $(printf '%s\n' "$got" | grep "^${kv%%=*}=" || echo "nothing")"
+      fail_check "$label: want $kv, have $(grep "^${kv%%=*}=" <<<"$got" || echo "nothing")"
     fi
   done
 }
@@ -282,7 +299,7 @@ EOF
   echo "== 4. refusals"
   start "$release" "$tag-refusals"
   d="$started"
-  for feed in bad-key bad-index bad-package; do
+  for feed in bad-key bad-index bad-package missing; do
     set +e
     docker exec "$d" /bin/sh -c "wget -qO- http://feed/install/$feed.sh | sh -s -- --mode both" > "$work/$feed.txt" 2>&1
     status=$?
@@ -290,6 +307,14 @@ EOF
     if [ "$status" = 1 ]; then pass "$feed: the installer exits 1"; else fail_check "$feed: exit $status"; cat "$work/$feed.txt"; fi
     case "$feed" in
       bad-package) expect_output "$feed" "$work/$feed.txt" "did not install urnetwork" ;;
+      missing)
+        expect_output "$feed" "$work/$feed.txt" "cannot download" "nothing was installed"
+        if grep -qF "does not verify" "$work/$feed.txt"; then
+          fail_check "$feed: a feed that is not there is reported as a bad signature"
+        else
+          pass "$feed: not reported as a bad signature"
+        fi
+        ;;
       *) expect_output "$feed" "$work/$feed.txt" "does not verify against the pinned key" "nothing was installed" ;;
     esac
     expect_state "$feed" "$(state "$d")" "installed=" "version=" "feed=" "key=no" "cron=0"
