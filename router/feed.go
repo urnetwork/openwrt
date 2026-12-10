@@ -44,20 +44,21 @@ import (
 //
 // The feed's URL and its two public keys are pins: install.sh carries the
 // same values (TestInstallerPinsTheFeed), and the release program publishes
-// only when both repositories' pins name its signing keys. The keys are empty
-// until the owner makes them; until then the package sets up no feed and the
-// installer refuses. Release builds take the pins as written here; the
-// installer's end-to-end test builds its packages with -ldflags -X to point
-// them at its own feed and keys.
+// only when both repositories' pins name its signing keys. The keys are the
+// ones the owner made on 2026-12-10 (factury release: go run . openwrt keygen;
+// the usign key number is 5a1dfeaff3e88743); with empty keys the package sets
+// up no feed and the installer refuses. Release builds take the pins as
+// written here; the installer's end-to-end test builds its packages with
+// -ldflags -X to point them at its own feed and keys.
 var (
 	// feedUrl is the feed's base URL.
 	feedUrl = "https://apt.ur.io/openwrt"
 	// feedUsignPublicKey is the opkg feed key: the base64 line of a usign
 	// public key file ("Ed", the 8-byte key number, the 32-byte Ed25519 key).
-	feedUsignPublicKey = ""
+	feedUsignPublicKey = "RWRaHf6v8+iHQ+2ZSY24hHk37lOJ0c3OP/hgeQA8GDnHL4y1plXBYdQa"
 	// feedApkPublicKey is the apk feed key: an ECDSA P-256 public key, the
 	// base64 of its DER (SubjectPublicKeyInfo), the body of its PEM file.
-	feedApkPublicKey = ""
+	feedApkPublicKey = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAQCBQLK5drIwhyQ9orpyu3PPr3LFLFWklf+ehv3IzUA1FMdk2vBsCPqsDtif71TPiTri5rQTJ+pVj60wdSHLxQ=="
 )
 
 // usignKeyComment is the comment line of the usign key file this package and
