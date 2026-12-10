@@ -58,6 +58,9 @@ type Config struct {
 	// ProvideMode shares this router's connection on the network: never (the
 	// apps' default), network (only this account's own devices) or always.
 	ProvideMode string
+	// AutoUpdate lets the daily job (`urnetwork update --auto`, from cron)
+	// upgrade the package from the signed URnetwork feed.
+	AutoUpdate bool
 	// StateDir keeps the sign-in and the device identity.
 	StateDir string
 	// MemoryMb is the sdk's memory target, in MiB.
@@ -75,6 +78,7 @@ func DefaultConfig() *Config {
 		KillSwitch:  false,
 		Ipv6:        Ipv6Block,
 		ProvideMode: ProvideNever,
+		AutoUpdate:  true,
 		StateDir:    "/etc/urnetwork",
 		MemoryMb:    48,
 		TunDevice:   "urnet0",
@@ -228,6 +232,9 @@ func ParseConfig(r io.Reader) (*Config, error) {
 		return nil, err
 	}
 	if err := boolOption("kill_switch", &c.KillSwitch); err != nil {
+		return nil, err
+	}
+	if err := boolOption("auto_update", &c.AutoUpdate); err != nil {
 		return nil, err
 	}
 	if v, ok := s.options["lan_mode"]; ok {

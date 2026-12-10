@@ -81,23 +81,30 @@ define Package/urnetwork/install
 endef
 
 # With the default steps (the uci-defaults zone, enabling and starting the
-# service): reload fw4 so the zone applies at once on a running router. On an
-# upgrade, restart a daemon that is still running so it runs the new binary:
-# apk runs no script of the package it replaces, so nothing stopped it, and
-# procd leaves an unchanged instance running.
+# service): reload fw4 so the zone applies at once on a running router; add
+# the signed URnetwork package feed, its key and the daily update job
+# (urnetwork feed setup: the feed only when this build names its keys, the job
+# always; nothing changes when nothing differs). On an upgrade, restart a
+# daemon that is still running so it runs the new binary: apk runs no script
+# of the package it replaces, so nothing stopped it, and procd leaves an
+# unchanged instance running.
 define Package/urnetwork/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 /etc/init.d/firewall reload >/dev/null 2>&1
+/usr/bin/urnetwork feed setup >/dev/null 2>&1
 [ "$${PKG_UPGRADE}" = "1" ] && /etc/init.d/urnetwork running >/dev/null 2>&1 && /etc/init.d/urnetwork restart >/dev/null 2>&1
 exit 0
 endef
 
-# After the service stops: lift any kill switch routing and remove the zone.
+# On removal (opkg and apk run no prerm of the package an upgrade replaces):
+# lift any kill switch routing, take away the feed, its key and the daily
+# update job, and remove the zone.
 define Package/urnetwork/prerm
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] && exit 0
 /usr/bin/urnetwork revert >/dev/null 2>&1
+/usr/bin/urnetwork feed remove >/dev/null 2>&1
 uci -q delete firewall.urnetwork
 uci -q delete firewall.urnetwork_lan
 uci -q commit firewall

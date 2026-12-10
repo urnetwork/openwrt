@@ -2,8 +2,11 @@
 # SPDX-License-Identifier: MPL-2.0
 #
 # URnetwork for OpenWrt: the urnetwork daemon under procd. It reads
-# /etc/config/urnetwork itself; `uci commit urnetwork` (or LuCI's Save &
-# Apply) restarts it through the reload trigger. Sign in first:
+# /etc/config/urnetwork itself. `urnetwork set` and `urnetwork mode` change
+# the configuration and reload this service, and so does LuCI's Save & Apply
+# (reload_config, through the reload trigger). A `uci commit urnetwork` from a
+# shell only writes the file: run /etc/init.d/urnetwork reload after it. A
+# reload restarts the daemon when its configuration changed. Sign in first:
 #   urnetwork login <auth code>
 
 START=95

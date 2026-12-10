@@ -21,6 +21,9 @@ import (
 // DefaultConfigPath is the UCI file.
 const DefaultConfigPath = "/etc/config/urnetwork"
 
+// DefaultInitScript is the procd service.
+const DefaultInitScript = "/etc/init.d/urnetwork"
+
 // apiUrl is the operator's API, as the provider uses it.
 const apiUrl = "https://api.bringyour.com"
 
@@ -46,6 +49,13 @@ type Cli struct {
 	Login func(ctx context.Context, authCode string) (string, error)
 	// RunDaemon runs the daemon until a signal.
 	RunDaemon func(c *Cli) int
+	// Root is where the system files are: the package feed, its key, root's
+	// crontab, the package manager. "/" on a router.
+	Root string
+	// InitScript is the service, which `set` and `mode` reload.
+	InitScript string
+	// Feed is the package feed's URL and public keys (feed.go).
+	Feed feedPins
 }
 
 const usage = `usage: urnetwork <command>
@@ -53,19 +63,30 @@ const usage = `usage: urnetwork <command>
   login [<auth code>]   sign this router in (asks for the code when none is given)
   logout                sign out and forget this router's identity
   status [--json]       what the daemon is doing
+  mode [<mode>]         what this router does: lan-vpn (route the LAN through
+                        URnetwork), provider (share this connection), both or
+                        neither; with no mode, the current one
+  set <setting> <value> change one setting and apply it at once (urnetwork set help)
+  update                install the newest URnetwork from its signed package feed now
+                        (a daily job does it too, unless: urnetwork set auto-update off)
   diagnose              the configuration, the routing it installs and what is installed now
   revert                remove the LAN routing (after a crash, or to lift the kill switch)
   reload                have the running daemon re-read its configuration and sign-in
   version               this build's version
   daemon                run the daemon (procd runs it: /etc/init.d/urnetwork)
+  feed setup|remove     add or remove the package feed, its key and the daily update
+                        (the package's install and removal scripts run these)
 
-Settings are UCI: /etc/config/urnetwork, then /etc/init.d/urnetwork reload.
+Settings are UCI, /etc/config/urnetwork. mode and set apply a change at once.
+After a change with uci itself, run uci commit urnetwork and then
+/etc/init.d/urnetwork reload: a commit alone does not reload the daemon.
 `
 
 // Main runs one command and returns the exit code.
 func Main(args []string, version string) int {
 	c := &Cli{Version: version, ConfigPath: DefaultConfigPath, SocketPath: DefaultControlSocket, Settings: DefaultSettings(),
-		Runner: ExecRunner{}, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Login: apiLogin, RunDaemon: runDaemon}
+		Runner: ExecRunner{}, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Login: buildLogin, RunDaemon: runDaemon,
+		Root: "/", InitScript: DefaultInitScript, Feed: defaultFeedPins()}
 	return c.Run(args)
 }
 
@@ -81,6 +102,7 @@ func (self *Cli) Run(args []string) int {
 	fs.StringVar(&self.ConfigPath, "config", self.ConfigPath, "UCI configuration file")
 	fs.StringVar(&self.SocketPath, "socket", self.SocketPath, "control socket")
 	asJson := fs.Bool("json", false, "status: JSON")
+	auto := fs.Bool("auto", false, "update: the daily job, which honors auto_update")
 	if err := fs.Parse(rest); err != nil {
 		fmt.Fprintf(self.Stderr, "%s: %v\n\n%s", command, err, usage)
 		return exitUsage
@@ -102,6 +124,25 @@ func (self *Cli) Run(args []string) int {
 		return self.status(*asJson)
 	case "diagnose":
 		return self.diagnose()
+	case "mode":
+		return self.mode(fs.Args())
+	case "set":
+		if len(fs.Args()) == 1 && fs.Args()[0] == "help" {
+			fmt.Fprint(self.Stdout, "usage:\n"+setUsage())
+			return exitOk
+		}
+		return self.set(fs.Args())
+	case "update":
+		return self.update(*auto)
+	case "feed":
+		switch strings.Join(fs.Args(), " ") {
+		case "setup":
+			return self.feedSetup()
+		case "remove":
+			return self.feedRemove()
+		}
+		fmt.Fprint(self.Stderr, "usage: urnetwork feed setup|remove\n")
+		return exitUsage
 	case "reload":
 		if _, err := ControlCall(self.SocketPath, "reload", self.Settings.ControlCallTimeout); err != nil {
 			fmt.Fprintf(self.Stderr, "The urnetwork daemon did not reload: %v\n", err)
@@ -213,9 +254,17 @@ func (self *Cli) status(asJson bool) int {
 		}
 		row("VPN", fmt.Sprintf("%s for %s, exit %s, IPv6 %s, kill switch %s", s.TunnelState, lan, firstNonEmpty(strings.ToUpper(s.Location), "best available"), s.Ipv6, onOff(s.KillSwitch)))
 	} else {
-		row("VPN", "off (uci set urnetwork.main.vpn=1)")
+		row("VPN", "off (urnetwork set vpn on)")
 	}
 	row("Provide", s.ProviderMode)
+	if cfg, err := self.config(); err == nil {
+		row("Mode", modeOf(cfg))
+		if cfg.AutoUpdate {
+			row("Updates", "daily from the URnetwork package feed (urnetwork set auto-update off)")
+		} else {
+			row("Updates", "off (urnetwork set auto-update on)")
+		}
+	}
 	if s.Error != "" {
 		row("Error", s.Error)
 	}

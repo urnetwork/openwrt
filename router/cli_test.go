@@ -19,6 +19,7 @@ func testCli(t *testing.T, config string) (*Cli, *bytes.Buffer, *bytes.Buffer, s
 	var out, errOut bytes.Buffer
 	c := &Cli{Version: "2026.11.28-1", ConfigPath: path, SocketPath: filepath.Join(dir, "none.sock"), Settings: DefaultSettings(),
 		Runner: &fakeRunner{}, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut,
+		Root: filepath.Join(dir, "root"), InitScript: "/etc/init.d/urnetwork", Feed: testFeedPins,
 		Login: func(ctx context.Context, code string) (string, error) {
 			if code != "good-code" {
 				return "", errors.New("invalid auth code")
