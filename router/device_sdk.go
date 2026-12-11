@@ -9,8 +9,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/urnetwork/connect"
-	"github.com/urnetwork/sdk"
+	"github.com/urnetwork/connect/v2026"
+	"github.com/urnetwork/sdk/v2026"
 )
 
 // The production Device: the sdk's DeviceLocal in the main network space,
