@@ -3,8 +3,8 @@ module github.com/urnetwork/openwrt
 go 1.27.4
 
 require (
-	github.com/urnetwork/connect v0.0.0
-	github.com/urnetwork/sdk v0.0.0
+	github.com/urnetwork/connect/v2026 v2026.12.10-1121478890
+	github.com/urnetwork/sdk/v2026 v2026.12.10-1121478890
 	golang.org/x/sys v0.50.0
 )
 
@@ -83,9 +83,9 @@ require (
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/spaolacci/murmur3 v1.1.0 // indirect
 	github.com/theodorsm/covert-dtls v1.5.1 // indirect
-	github.com/urnetwork/glog v0.0.0 // indirect
-	github.com/urnetwork/goidenticons v0.0.0 // indirect
-	github.com/urnetwork/quic-go v0.0.0 // indirect
+	github.com/urnetwork/glog/v2026 v2026.12.10-1121478890 // indirect
+	github.com/urnetwork/goidenticons/v2026 v2026.12.10-1121478890 // indirect
+	github.com/urnetwork/quic-go/v2026 v2026.12.10-1121478890 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/exp v0.0.0-20261201173642-769317750722 // indirect
@@ -100,20 +100,6 @@ require (
 	src.agwa.name/tlshacks v0.0.4 // indirect
 )
 
-// The URnetwork modules build from sibling checkouts, as in the build
-// workspace (urnetwork/build) and as urfoundation/sn does. Go ignores a
-// dependency's replacements, so each one the sdk and connect name is
-// repeated here.
-replace github.com/urnetwork/sdk => ../sdk
-
-replace github.com/urnetwork/connect => ../connect
-
 replace github.com/pion/sctp => ../connect/sctp
 
-replace github.com/urnetwork/glog => ../glog
-
-replace github.com/urnetwork/quic-go => ../quic-go
-
-replace github.com/urnetwork/goidenticons => ../goidenticons
-
-replace gvisor.dev/gvisor => ../gvisor
+replace gvisor.dev/gvisor => github.com/urnetwork/gvisor v0.0.0-20261206164923-0e19706f06fb
