@@ -8,6 +8,10 @@
 # shell only writes the file: run /etc/init.d/urnetwork reload after it. A
 # reload restarts the daemon when its configuration changed. Sign in first:
 #   urnetwork login <auth code>
+# status is the daemon's own: signed in or not, whether this router is on the
+# account, what it does, and the error when it is not working. The daemon's
+# log is `urnetwork log` (/var/log/urnetwork.log); logread holds only the most
+# recent lines of every service.
 
 START=95
 STOP=10
@@ -35,4 +39,8 @@ start_service() {
 
 service_triggers() {
 	procd_add_reload_trigger "urnetwork"
+}
+
+status_service() {
+	"$PROG" status
 }

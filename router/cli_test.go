@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func testCli(t *testing.T, config string) (*Cli, *bytes.Buffer, *bytes.Buffer, string) {
@@ -107,5 +110,106 @@ func TestKeyMaterialIsSavedOnceAndPrivate(t *testing.T) {
 	fi, _ := os.Stat(filepath.Join(dir, keyDir, provideKey))
 	if fi.Mode().Perm() != 0o600 {
 		t.Fatalf("key mode %v", fi.Mode())
+	}
+}
+
+// `urnetwork login` says whether the router is on the account. It used to say
+// "Signed in." when the auth code was good, and when the running daemon then
+// failed to start with the sign-in it said the daemon would pick the sign-in up
+// when it starts, hiding the daemon's error.
+func TestCliLoginSaysWhetherTheRouterIsOnTheAccount(t *testing.T) {
+	f := newDaemonFixture(t, provideConfig, false)
+	var mu sync.Mutex
+	refuse := true
+	f.d.newDevice = func(ctx context.Context, c *Config, jwt string, version string) (Device, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if refuse {
+			return nil, errors.New("byJwt does not contain claim client_id")
+		}
+		return &fakeDevice{}, nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- f.d.Run(ctx, f.socket) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	for i := 0; i < 100; i++ {
+		if _, err := ControlCall(f.socket, "status", time.Second); err == nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	var out, errOut bytes.Buffer
+	c := &Cli{Version: "2026.12.15-1", ConfigPath: f.config, SocketPath: f.socket, Settings: DefaultSettings(),
+		Runner: &fakeRunner{}, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errOut,
+		Login: func(ctx context.Context, code string) (string, error) { return "network-jwt", nil }}
+	if code := c.Run([]string{"login", "good-code"}); code != exitOk {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "Signed in.") || !strings.Contains(out.String(), "This router is not on your account yet") ||
+		!strings.Contains(out.String(), "byJwt does not contain claim client_id") || strings.Contains(out.String(), "picks it up") {
+		t.Fatalf("a failed start:\n%s", out.String())
+	}
+	mu.Lock()
+	refuse = false
+	mu.Unlock()
+	out.Reset()
+	if code := c.Run([]string{"login", "good-code"}); code != exitOk {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "This router is on your account: client client-1.") {
+		t.Fatalf("a good start:\n%s", out.String())
+	}
+	out.Reset()
+	if code := c.Run([]string{"status"}); code != exitOk || !strings.Contains(out.String(), "on your account as client client-1") {
+		t.Fatalf("status exit %d:\n%s", code, out.String())
+	}
+}
+
+// The daemon's own lines stay readable after logd's shared 64 KiB ring has
+// turned over (a busy DNS forwarder does that in seconds): the daemon keeps
+// them in its own capped file, which urnetwork log prints, older file first.
+func TestDaemonLogFileKeepsItsLinesWithinItsCap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log", "urnetwork.log")
+	f, err := openLogFile(path, 512)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	f.now = func() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }
+	logger := log.New(f, "urnetworkd: ", 0)
+	for i := 0; i < 40; i++ {
+		logger.Printf("start %02d failed: this router is not on the account yet", i)
+	}
+	for _, p := range []string{path, path + ".1"} {
+		fi, err := os.Stat(p)
+		if err != nil || 512 < fi.Size() || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("%s: %v %v", p, fi, err)
+		}
+	}
+	var out, errOut bytes.Buffer
+	c := &Cli{LogPath: path, Settings: DefaultSettings(), Stdout: &out, Stderr: &errOut}
+	if code := c.Run([]string{"log"}); code != exitOk {
+		t.Fatalf("exit %d %s", code, errOut.String())
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	last := lines[len(lines)-1]
+	if last != "2026-12-01 00:00:00Z urnetworkd: start 39 failed: this router is not on the account yet" {
+		t.Fatalf("last line %q", last)
+	}
+	for i := 1; i < len(lines); i++ {
+		if lines[i] <= lines[i-1] {
+			t.Fatalf("out of order:\n%s", out.String())
+		}
+	}
+	if strings.Contains(out.String(), "start 00 ") {
+		t.Fatal("the cap kept the oldest lines")
+	}
+	c.LogPath = filepath.Join(t.TempDir(), "none.log")
+	if code := c.Run([]string{"log"}); code != exitNotRunning || !strings.Contains(errOut.String(), "No log yet") {
+		t.Fatalf("no log: exit %d %s", code, errOut.String())
 	}
 }
