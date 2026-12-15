@@ -62,7 +62,7 @@ func NewSdkDevice(ctx context.Context, c *Config, jwt string, version string) (D
 		return nil, fmt.Errorf("no network space for %s", networkHostName)
 	}
 	local := space.GetAsyncLocalState().GetLocalState()
-	clientJwt, err := signInClient(ctx, local, space.GetApi(), c.StateDir, jwt, deviceDescription(), deviceSpec())
+	clientJwt, err := signInClient(ctx, local, space.GetApi(), c.StateDir, jwt, routerClientRegistration(c, deviceDescription(), deviceSpec()))
 	if err != nil {
 		return nil, err
 	}

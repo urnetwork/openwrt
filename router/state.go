@@ -12,7 +12,8 @@ import (
 // The state directory (Config.StateDir, mode 0700) keeps:
 //
 //	jwt             the network sign-in (by_jwt), 0600, written by `urnetwork login`
-//	jwt.imported    the sha256 of the jwt the sdk's local state took (client_sign_in.go)
+//	jwt.imported    the sha256 of the jwt the sdk's local state took, and the
+//	                role of the client it registered (client_sign_in.go)
 //	key/            the device identity: client key seed and provider TLS, 0600
 //	sdk/            the sdk's own network space storage, with this router's
 //	                client sign-in and the renewed network sign-in

@@ -25,12 +25,26 @@ import (
 // which makes the account's device list entry), and the client's sign-in is
 // kept in the network space's local state, where the sdk renews it.
 //
+// A router that only provides, publicly (provide_mode always, no LAN VPN),
+// registers as a provider install (AuthNetworkClientArgs.ProvideIntent), as
+// a headless provider does: the account's client limits do not hold it back,
+// and it is not one of the account's peers. Any other router registers as a
+// device of the account, under its limits.
+//
 // The sdk's local state holds the sign-ins from then on: the sdk renews the
 // network sign-in there too, so the jwt file login wrote stops matching it.
-// A marker (jwtImportedFile, the sha256 of the jwt file it took) tells a new
-// login, which starts a new client, from a restart, which keeps the client
-// and the renewed sign-ins. Logout removes the local state and the marker
-// with the rest of the identity.
+// A marker (jwtImportedFile: the sha256 of the jwt file the local state took,
+// and the client's role) tells a new login, which starts a new client, from a
+// restart, which keeps the client and the renewed sign-ins. A change of role
+// (the router starts or stops routing the LAN) registers a new client too.
+// Logout removes the local state and the marker with the rest of the
+// identity.
+
+// The roles of a router's client, as the marker records them.
+const (
+	clientRoleDevice   = "device"
+	clientRoleProvider = "provider"
+)
 
 // clientSignInStore keeps the network and client sign-ins: the sdk's
 // *LocalState of the network space.
@@ -59,40 +73,63 @@ func (self *clientRefusedError) Error() string {
 	return "the account did not add this router: " + self.message
 }
 
+// clientRegistration is what a router registers as.
+type clientRegistration struct {
+	description   string
+	spec          string
+	provideIntent bool
+}
+
+// routerClientRegistration is this router's registration for its
+// configuration.
+func routerClientRegistration(c *Config, description string, spec string) clientRegistration {
+	return clientRegistration{description: description, spec: spec, provideIntent: c.ProvideMode == ProvideAlways && !c.Vpn}
+}
+
+func (self clientRegistration) role() string {
+	if self.provideIntent {
+		return clientRoleProvider
+	}
+	return clientRoleDevice
+}
+
 // signInClient returns the client sign-in the device runs with for the saved
 // sign-in (the jwt file in stateDir), registering this router as a client
-// first when it has none. A sign-in that already names a client (one written
-// by hand) is used as it is. The new client's sign-in is kept before it is
-// returned, so a device start that fails afterwards reuses it instead of
-// registering another client.
-func signInClient(ctx context.Context, store clientSignInStore, registrar clientRegistrar, stateDir string, byJwt string, description string, spec string) (string, error) {
+// first when it has none for this sign-in and role. A sign-in that already
+// names a client (one written by hand) is used as it is. The new client's
+// sign-in is kept before it is returned, so a device start that fails
+// afterwards reuses it instead of registering another client.
+func signInClient(ctx context.Context, store clientSignInStore, registrar clientRegistrar, stateDir string, byJwt string, registration clientRegistration) (string, error) {
 	if jwtHasClaim(byJwt, "client_id") {
 		return byJwt, nil
 	}
 	if !jwtHasClaim(byJwt, "network_id") {
 		return "", errors.New("the saved sign-in is not a URnetwork sign-in: urnetwork login <auth code>")
 	}
-	imported, err := jwtImported(stateDir, byJwt)
+	importedDigest, importedRole, err := readJwtImported(stateDir)
 	if err != nil {
 		return "", err
 	}
-	if !imported || store.GetByJwt() == "" {
+	switch {
+	case importedDigest != jwtDigest(byJwt) || store.GetByJwt() == "":
 		// a new sign-in: the sdk forgets the previous sign-in's client
 		if err := store.SetByJwt(byJwt); err != nil {
 			return "", fmt.Errorf("keep the sign-in: %w", err)
 		}
-		if err := markJwtImported(stateDir, byJwt); err != nil {
-			return "", err
+	case importedRole != registration.role() && store.GetByClientJwt() != "":
+		// the router's role changed: its client was registered for the other
+		if err := store.SetByClientJwt(""); err != nil {
+			return "", fmt.Errorf("forget the client: %w", err)
 		}
 	}
 	if clientJwt := store.GetByClientJwt(); clientJwt != "" {
 		return clientJwt, nil
 	}
-	networkJwt := store.GetByJwt()
-	registrar.SetByJwt(networkJwt)
+	registrar.SetByJwt(store.GetByJwt())
 	result, err := registrar.AuthNetworkClientSyncWithContext(ctx, &sdk.AuthNetworkClientArgs{
-		DeviceDescription: description,
-		DeviceSpec:        spec,
+		DeviceDescription: registration.description,
+		DeviceSpec:        registration.spec,
+		ProvideIntent:     registration.provideIntent,
 	})
 	if err != nil {
 		return "", fmt.Errorf("register this router: %w", err)
@@ -115,6 +152,9 @@ func signInClient(ctx context.Context, store clientSignInStore, registrar client
 	}
 	if err := store.SetByClientJwt(result.ByClientJwt); err != nil {
 		return "", fmt.Errorf("keep this router's client: %w", err)
+	}
+	if err := writeJwtImported(stateDir, byJwt, registration.role()); err != nil {
+		return "", err
 	}
 	return result.ByClientJwt, nil
 }
@@ -139,21 +179,28 @@ func jwtHasClaim(jwt string, claim string) bool {
 	return ok && value != ""
 }
 
-// jwtImported reports whether the sdk's local state took this jwt file
-// already (signInClient).
-func jwtImported(stateDir string, byJwt string) (bool, error) {
+// readJwtImported returns the marker's digest and role, empty when there is
+// no marker.
+func readJwtImported(stateDir string) (digest string, role string, returnErr error) {
 	b, err := os.ReadFile(filepath.Join(stateDir, jwtImportedFile))
 	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return "", "", nil
 	}
 	if err != nil {
-		return false, err
+		return "", "", err
 	}
-	return strings.TrimSpace(string(b)) == jwtDigest(byJwt), nil
+	fields := strings.Fields(string(b))
+	if 0 < len(fields) {
+		digest = fields[0]
+	}
+	if 1 < len(fields) {
+		role = fields[1]
+	}
+	return digest, role, nil
 }
 
-func markJwtImported(stateDir string, byJwt string) error {
-	return writePrivate(filepath.Join(stateDir, jwtImportedFile), []byte(jwtDigest(byJwt)+"\n"))
+func writeJwtImported(stateDir string, byJwt string, role string) error {
+	return writePrivate(filepath.Join(stateDir, jwtImportedFile), []byte(jwtDigest(byJwt)+" "+role+"\n"))
 }
 
 func jwtDigest(byJwt string) string {

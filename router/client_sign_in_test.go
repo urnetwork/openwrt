@@ -22,6 +22,9 @@ const (
 	testDeviceId  = "00000000-0000-4000-8000-00000000d001"
 )
 
+// a router that routes its LAN: a device of the account
+var testRegistration = clientRegistration{description: "router-test", spec: "openwrt arm64"}
+
 func testJwt(claims map[string]any) string {
 	header, _ := json.Marshal(map[string]string{"alg": "HS256", "typ": "JWT"})
 	payload, _ := json.Marshal(claims)
@@ -97,14 +100,14 @@ func TestNetworkSignInRegistersThisRouterAsAClient(t *testing.T) {
 	}
 	store := testLocalState(t)
 	registrar := &fakeRegistrar{}
-	clientJwt, err := signInClient(context.Background(), store, registrar, state, saved, "router-test", "openwrt arm64")
+	clientJwt, err := signInClient(context.Background(), store, registrar, state, saved, testRegistration)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(registrar.calls) != 1 || registrar.callJwt[0] != networkJwt {
 		t.Fatalf("registrations %d, with the network sign-in: %v", len(registrar.calls), registrar.callJwt)
 	}
-	if args := registrar.calls[0]; args.DeviceDescription != "router-test" || args.DeviceSpec != "openwrt arm64" || args.ClientId != nil || args.SourceClientId != nil {
+	if args := registrar.calls[0]; args.DeviceDescription != "router-test" || args.DeviceSpec != "openwrt arm64" || args.ClientId != nil || args.SourceClientId != nil || args.ProvideIntent {
 		t.Fatalf("registration %+v", args)
 	}
 	if !jwtHasClaim(clientJwt, "client_id") || clientJwt == networkJwt {
@@ -124,12 +127,12 @@ func TestRestartKeepsThisRoutersClient(t *testing.T) {
 	SaveJwt(state, networkJwt)
 	store := testLocalState(t)
 	registrar := &fakeRegistrar{}
-	first, err := signInClient(context.Background(), store, registrar, state, networkJwt, "router-test", "openwrt arm64")
+	first, err := signInClient(context.Background(), store, registrar, state, networkJwt, testRegistration)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
-		again, err := signInClient(context.Background(), store, registrar, state, networkJwt, "router-test", "openwrt arm64")
+		again, err := signInClient(context.Background(), store, registrar, state, networkJwt, testRegistration)
 		if err != nil || again != first {
 			t.Fatalf("restart %d: %v, same client %v", i, err, again == first)
 		}
@@ -171,21 +174,21 @@ func TestRenewedSignInKeepsTheClientUntilANewLogin(t *testing.T) {
 	SaveJwt(state, loginJwt)
 	store := &renewingStore{}
 	registrar := &fakeRegistrar{}
-	first, err := signInClient(context.Background(), store, registrar, state, loginJwt, "router-test", "openwrt arm64")
+	first, err := signInClient(context.Background(), store, registrar, state, loginJwt, testRegistration)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// the sdk's renewal, as replaceNetworkByJwt does it: the client stays
 	renewed := testNetworkJwt(1797500000)
 	store.byJwt = renewed
-	again, err := signInClient(context.Background(), store, registrar, state, loginJwt, "router-test", "openwrt arm64")
+	again, err := signInClient(context.Background(), store, registrar, state, loginJwt, testRegistration)
 	if err != nil || again != first || store.byJwt != renewed || len(registrar.calls) != 1 {
 		t.Fatalf("after a renewal: %v, same client %v, renewed kept %v, registrations %d", err, again == first, store.byJwt == renewed, len(registrar.calls))
 	}
 	// a new login
 	newLogin := testNetworkJwt(1797900000)
 	SaveJwt(state, newLogin)
-	second, err := signInClient(context.Background(), store, registrar, state, newLogin, "router-test", "openwrt arm64")
+	second, err := signInClient(context.Background(), store, registrar, state, newLogin, testRegistration)
 	if err != nil || second == first || len(registrar.calls) != 2 || registrar.callJwt[1] != newLogin {
 		t.Fatalf("a new login: %v, new client %v, registrations %d", err, second != first, len(registrar.calls))
 	}
@@ -199,7 +202,7 @@ func TestRegistrationRefusalIsTheStartError(t *testing.T) {
 	SaveJwt(state, networkJwt)
 	store := testLocalState(t)
 	registrar := &fakeRegistrar{result: &sdk.AuthNetworkClientResult{Error: &sdk.AuthNetworkClientError{ClientLimitExceeded: true, Message: "Too many clients."}}}
-	_, err := signInClient(context.Background(), store, registrar, state, networkJwt, "router-test", "openwrt arm64")
+	_, err := signInClient(context.Background(), store, registrar, state, networkJwt, testRegistration)
 	var refused *clientRefusedError
 	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "Too many clients.") {
 		t.Fatalf("refusal: %v", err)
@@ -209,8 +212,52 @@ func TestRegistrationRefusalIsTheStartError(t *testing.T) {
 	}
 	// a transport failure, such as no DNS yet after a boot
 	registrar.result, registrar.err = nil, errors.New("lookup api.example: no such host")
-	if _, err := signInClient(context.Background(), store, registrar, state, networkJwt, "router-test", "openwrt arm64"); err == nil || !strings.Contains(err.Error(), "no such host") {
+	if _, err := signInClient(context.Background(), store, registrar, state, networkJwt, testRegistration); err == nil || !strings.Contains(err.Error(), "no such host") {
 		t.Fatalf("transport failure: %v", err)
+	}
+}
+
+// A router that only provides publicly registers as a provider install, so
+// the account's client limits (a free account's connected clients) do not
+// hold it back; a router that routes its LAN, or provides only to the
+// account's own devices, is a device of the account. Changing between the two
+// registers a new client for the new role.
+func TestProviderOnlyRouterRegistersAsAProviderInstall(t *testing.T) {
+	description, spec := "router-test", "openwrt arm64"
+	for _, c := range []struct {
+		config  Config
+		provide bool
+	}{
+		{Config{ProvideMode: ProvideAlways}, true},
+		{Config{ProvideMode: ProvideAlways, Vpn: true}, false},
+		{Config{ProvideMode: ProvideNetwork}, false},
+		{Config{ProvideMode: ProvideNever, Vpn: true}, false},
+	} {
+		if r := routerClientRegistration(&c.config, description, spec); r.provideIntent != c.provide || r.description != description || r.spec != spec {
+			t.Errorf("%+v: %+v", c.config, r)
+		}
+	}
+	state := t.TempDir()
+	networkJwt := testNetworkJwt(1797000000)
+	SaveJwt(state, networkJwt)
+	store := testLocalState(t)
+	registrar := &fakeRegistrar{}
+	provider := routerClientRegistration(&Config{ProvideMode: ProvideAlways}, description, spec)
+	first, err := signInClient(context.Background(), store, registrar, state, networkJwt, provider)
+	if err != nil || len(registrar.calls) != 1 || !registrar.calls[0].ProvideIntent {
+		t.Fatalf("provider: %v %+v", err, registrar.calls)
+	}
+	if again, err := signInClient(context.Background(), store, registrar, state, networkJwt, provider); err != nil || again != first || len(registrar.calls) != 1 {
+		t.Fatalf("provider restart: %v, same %v, registrations %d", err, again == first, len(registrar.calls))
+	}
+	// the LAN VPN turned on: a device of the account now
+	device := routerClientRegistration(&Config{ProvideMode: ProvideAlways, Vpn: true}, description, spec)
+	second, err := signInClient(context.Background(), store, registrar, state, networkJwt, device)
+	if err != nil || second == first || len(registrar.calls) != 2 || registrar.calls[1].ProvideIntent || registrar.callJwt[1] != networkJwt {
+		t.Fatalf("role change: %v, new %v, %+v", err, second != first, registrar.calls)
+	}
+	if again, err := signInClient(context.Background(), store, registrar, state, networkJwt, device); err != nil || again != second || len(registrar.calls) != 2 {
+		t.Fatalf("device restart: %v, same %v, registrations %d", err, again == second, len(registrar.calls))
 	}
 }
 
@@ -220,11 +267,11 @@ func TestClientSignInIsUsedAsIs(t *testing.T) {
 	clientJwt := testClientJwt(testClientId)
 	store := testLocalState(t)
 	registrar := &fakeRegistrar{}
-	got, err := signInClient(context.Background(), store, registrar, state, clientJwt, "router-test", "openwrt arm64")
+	got, err := signInClient(context.Background(), store, registrar, state, clientJwt, testRegistration)
 	if err != nil || got != clientJwt || len(registrar.calls) != 0 {
 		t.Fatalf("%v, same %v, registrations %d", err, got == clientJwt, len(registrar.calls))
 	}
-	if _, err := signInClient(context.Background(), store, registrar, state, "e2e-jwt", "router-test", "openwrt arm64"); err == nil {
+	if _, err := signInClient(context.Background(), store, registrar, state, "e2e-jwt", testRegistration); err == nil {
 		t.Fatal("a sign-in that is not a token was accepted")
 	}
 }

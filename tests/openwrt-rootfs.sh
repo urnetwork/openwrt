@@ -6,7 +6,8 @@
 # current snapshot install the .apk with apk. In each, the package manager
 # installs the package and its dependencies (from downloads.openwrt.org), which
 # runs the uci-defaults zone and enables the service; the daemon (signed out,
-# so it contacts nothing) answers on its control socket; the LAN routing is
+# so it contacts nothing) answers on its control socket, through the init
+# script's status too, and keeps its own log; the LAN routing is
 # applied and cleared with the router's own ip and nft
 # (router/integration_linux_test.go); a newer package upgrades it and keeps a
 # changed /etc/config/urnetwork; and removing the package removes the zone and
@@ -76,6 +77,10 @@ for i in 1 2 3 4 5 6 7 8 9 10; do /usr/bin/urnetwork status --json >/tmp/status.
 cat /tmp/status.json
 grep -q "\"signed_in\": false" /tmp/status.json
 /usr/bin/urnetwork status
+/etc/init.d/urnetwork status | grep -q "Signed in    no" || { echo "/etc/init.d/urnetwork status is not the daemon status"; exit 1; }
+echo "/etc/init.d/urnetwork status shows the daemon status"
+/usr/bin/urnetwork log | grep -q "urnetworkd: signed out" || { echo "no daemon log"; /usr/bin/urnetwork log; exit 1; }
+echo "the daemon keeps its own log"
 kill $pid; wait $pid 2>/dev/null || true
 echo "== routing with ip and nft"
 URNETWORK_OPENWRT_INTEGRATION=1 /work/router.test -test.run TestOpenWrtAppliesAndClearsTheRouting -test.v
