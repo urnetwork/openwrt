@@ -40,11 +40,13 @@ type Cli struct {
 	Version    string
 	ConfigPath string
 	SocketPath string
-	Settings   *Settings
-	Runner     Runner
-	Stdin      io.Reader
-	Stdout     io.Writer
-	Stderr     io.Writer
+	// LogPath is the daemon's own log file (log_file.go).
+	LogPath  string
+	Settings *Settings
+	Runner   Runner
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
 	// Login exchanges an auth code for the network sign-in (by_jwt).
 	Login func(ctx context.Context, authCode string) (string, error)
 	// RunDaemon runs the daemon until a signal.
@@ -60,9 +62,11 @@ type Cli struct {
 
 const usage = `usage: urnetwork <command>
 
-  login [<auth code>]   sign this router in (asks for the code when none is given)
+  login [<auth code>]   sign this router in and add it to your account (asks for
+                        the code when none is given)
   logout                sign out and forget this router's identity
   status [--json]       what the daemon is doing
+  log                   the daemon's own log (/var/log/urnetwork.log)
   mode [<mode>]         what this router does: lan-vpn (route the LAN through
                         URnetwork), provider (share this connection), both or
                         neither; with no mode, the current one
@@ -84,7 +88,7 @@ After a change with uci itself, run uci commit urnetwork and then
 
 // Main runs one command and returns the exit code.
 func Main(args []string, version string) int {
-	c := &Cli{Version: version, ConfigPath: DefaultConfigPath, SocketPath: DefaultControlSocket, Settings: DefaultSettings(),
+	c := &Cli{Version: version, ConfigPath: DefaultConfigPath, SocketPath: DefaultControlSocket, LogPath: DefaultLogPath, Settings: DefaultSettings(),
 		Runner: ExecRunner{}, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr, Login: buildLogin, RunDaemon: runDaemon,
 		Root: "/", InitScript: DefaultInitScript, Feed: defaultFeedPins()}
 	return c.Run(args)
@@ -122,6 +126,12 @@ func (self *Cli) Run(args []string) int {
 		return self.logout()
 	case "status":
 		return self.status(*asJson)
+	case "log":
+		if !printLog(self.LogPath, self.Stdout) {
+			fmt.Fprintf(self.Stderr, "No log yet: the daemon writes %s when it runs (/etc/init.d/urnetwork start)\n", self.LogPath)
+			return exitNotRunning
+		}
+		return exitOk
 	case "diagnose":
 		return self.diagnose()
 	case "mode":
@@ -202,8 +212,30 @@ func (self *Cli) login(args []string) int {
 		return exitFailed
 	}
 	fmt.Fprintln(self.Stdout, "Signed in.")
-	self.reloadDaemon()
+	self.startSignedIn()
 	return exitOk
+}
+
+// startSignedIn has a running daemon start with the new sign-in, which adds
+// this router to the account, and says how that went: the sign-in alone does
+// not put the router on the account.
+func (self *Cli) startSignedIn() {
+	reply, err := ControlCall(self.SocketPath, "reload", self.Settings.LoginWaitTimeout)
+	if err != nil && reply == nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+		fmt.Fprintln(self.Stdout, "The daemon adds this router to your account when it starts: /etc/init.d/urnetwork start")
+		return
+	}
+	status, statusErr := ControlCall(self.SocketPath, "status", self.Settings.ControlCallTimeout)
+	switch {
+	case statusErr != nil || status.Status == nil:
+		fmt.Fprintln(self.Stdout, "The daemon is still starting: urnetwork status shows when this router is on your account.")
+	case status.Status.ClientId != "":
+		fmt.Fprintf(self.Stdout, "This router is on your account: client %s.\n", status.Status.ClientId)
+	default:
+		fmt.Fprintln(self.Stdout, "This router is not on your account yet:")
+		fmt.Fprintf(self.Stdout, "  %s\n", firstNonEmpty(status.Status.Error, "the daemon is still starting"))
+		fmt.Fprintln(self.Stdout, "The daemon keeps trying by itself; urnetwork status and urnetwork log show how it goes.")
+	}
 }
 
 func (self *Cli) logout() int {
@@ -223,7 +255,13 @@ func (self *Cli) logout() int {
 
 // reloadDaemon tells a running daemon to pick up a sign-in change.
 func (self *Cli) reloadDaemon() {
-	if _, err := ControlCall(self.SocketPath, "reload", self.Settings.ControlCallTimeout); err != nil {
+	reply, err := ControlCall(self.SocketPath, "reload", self.Settings.ControlCallTimeout)
+	switch {
+	case err == nil:
+	case reply != nil:
+		// the daemon is running and said why it could not reload
+		fmt.Fprintf(self.Stdout, "The daemon: %s\n", reply.Error)
+	default:
 		fmt.Fprintln(self.Stdout, "The daemon picks it up when it starts: /etc/init.d/urnetwork start")
 	}
 }
@@ -242,10 +280,13 @@ func (self *Cli) status(asJson bool) int {
 	}
 	row := func(label, value string) { fmt.Fprintf(self.Stdout, "  %-12s %s\n", label, value) }
 	row("Version", s.DaemonVersion)
-	if !s.SignedIn {
+	switch {
+	case !s.SignedIn:
 		row("Signed in", "no: urnetwork login <auth code>")
-	} else {
-		row("Signed in", "yes, client "+firstNonEmpty(s.ClientId, "(registering)"))
+	case s.ClientId == "":
+		row("Signed in", "yes, but this router is not on your account yet (see Error; urnetwork log)")
+	default:
+		row("Signed in", "yes, on your account as client "+s.ClientId)
 	}
 	if s.Vpn {
 		lan := "all LAN clients"
@@ -334,9 +375,18 @@ func apiLogin(ctx context.Context, authCode string) (string, error) {
 	return result.Jwt, nil
 }
 
-// runDaemon runs the daemon with the sdk device until SIGTERM or SIGINT.
+// runDaemon runs the daemon with the sdk device until SIGTERM or SIGINT. Its
+// lines go to stderr (procd's logd) and to its own log file.
 func runDaemon(c *Cli) int {
-	logger := log.New(c.Stderr, "urnetworkd: ", 0)
+	var out io.Writer = c.Stderr
+	if f, err := openLogFile(c.LogPath, c.Settings.LogMaxBytes); err != nil {
+		fmt.Fprintf(c.Stderr, "urnetworkd: no log file %s: %v\n", c.LogPath, err)
+	} else {
+		defer f.Close()
+		out = io.MultiWriter(c.Stderr, f)
+	}
+	logger := log.New(out, "urnetworkd: ", 0)
+	logger.Printf("version %s starting", firstNonEmpty(c.Version, "development build"))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	d := NewDaemon(c.ConfigPath, c.Version, c.Settings, c.Runner, NewSdkDevice, OpenTun, logger)

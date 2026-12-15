@@ -12,18 +12,22 @@ import (
 // The state directory (Config.StateDir, mode 0700) keeps:
 //
 //	jwt             the network sign-in (by_jwt), 0600, written by `urnetwork login`
+//	jwt.imported    the sha256 of the jwt the sdk's local state took, and the
+//	                role of the client it registered (client_sign_in.go)
 //	key/            the device identity: client key seed and provider TLS, 0600
-//	sdk/            the sdk's own network space storage
+//	sdk/            the sdk's own network space storage, with this router's
+//	                client sign-in and the renewed network sign-in
 //
 // It lives on the overlay so the router keeps its identity across reboots;
 // logs and the control socket stay in RAM (/var).
 
 const (
-	jwtFile    = "jwt"
-	keyDir     = "key"
-	clientSeed = "client_key_seed"
-	provideCrt = "provide_tls.crt"
-	provideKey = "provide_tls.key"
+	jwtFile         = "jwt"
+	jwtImportedFile = "jwt.imported"
+	keyDir          = "key"
+	clientSeed      = "client_key_seed"
+	provideCrt      = "provide_tls.crt"
+	provideKey      = "provide_tls.key"
 )
 
 // KeyMaterial is the device identity the sdk uses.
@@ -78,7 +82,7 @@ func SaveJwt(dir, jwt string) error {
 // Logout removes the sign-in, the identity and the sdk's storage, as the
 // linux daemon's logout deletes the device identity it keeps.
 func Logout(dir string) error {
-	for _, name := range []string{jwtFile, keyDir, "sdk"} {
+	for _, name := range []string{jwtFile, jwtImportedFile, keyDir, "sdk"} {
 		if err := os.RemoveAll(filepath.Join(dir, name)); err != nil {
 			return err
 		}

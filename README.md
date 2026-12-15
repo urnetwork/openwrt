@@ -153,8 +153,23 @@ urnetwork login <auth code>
 urnetwork status
 ```
 
-The sign-in and the router's device identity are kept in `/etc/urnetwork`
-(mode 0700, files 0600). `urnetwork logout` removes them.
+The auth code signs the router in to your account, and the daemon then adds
+the router to the account as one of its devices, named after the router's
+host name. A router that only provides, to everyone (`provide_mode always`
+and no LAN VPN), is added as a provider, which the account's device limits do
+not hold back; turning the LAN VPN on or off later adds it again in its new
+role. `urnetwork login` says when the router is on your account, or why
+not yet; the daemon keeps trying by itself (for example while the router's
+WAN or DNS is not up yet after a boot). The sign-in, the router's client and
+its device identity are kept in `/etc/urnetwork` (mode 0700, files 0600).
+`urnetwork logout` removes them.
+
+`urnetwork status` (or `/etc/init.d/urnetwork status`) shows whether the
+router is on your account and the error when it is not working, and
+`urnetwork log` prints the daemon's own log, `/var/log/urnetwork.log` (in
+RAM, about 128 KiB at most). `logread` keeps only the most recent lines of
+every service on the router, so a busy service can push the daemon's lines
+out of it within seconds.
 
 ## Settings
 
