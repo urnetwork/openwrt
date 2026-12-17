@@ -7,8 +7,8 @@
 #
 # writes
 #   urnetwork-openwrt-<version>-linux-<goarch>.tar.gz   the binary, LICENSE and
-#       NOTICE, which package/urnetwork/Makefile downloads by the sha256 in
-#       version.mk
+#       NOTICE, which package/urnetwork/Makefile takes from the release's
+#       feed-sources archive, by the sha256s in version.mk
 #   urnetwork_<version>_<openwrt arch>.ipk              one per OpenWrt package
 #       architecture of that CPU family (opkg checks the architecture), with
 #       the same files and maintainer scripts the feed package installs

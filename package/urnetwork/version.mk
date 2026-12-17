@@ -3,6 +3,10 @@
 PKG_VERSION:=0.0.0
 PKG_RELEASE:=0
 
+# sha256 of urnetwork-openwrt-<version>-<code>-feed-sources.tar, the archive
+# the release carries the feed source archives in
+URNETWORK_SOURCES_HASH:=
+
 # sha256 of urnetwork-openwrt-<version>-<code>-linux-<goarch>.tar.gz
 URNETWORK_HASH_arm64:=
 URNETWORK_HASH_arm:=

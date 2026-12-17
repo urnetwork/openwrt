@@ -9,7 +9,9 @@
 #   2. the arm64 release, built and packed as the nightly packs every family
 #      (scripts/build-release.sh): the feed tarball and an .ipk and an .apk for
 #      each aarch64 architecture, checked by scripts/check-packages.py, which
-#      also runs the binary on OpenWrt 25.12's userland in Docker.
+#      also runs the binary on OpenWrt 25.12's userland in Docker;
+#   3. scripts/update-feed.sh, which points the OpenWrt SDK package at a
+#      release, against synthetic SHA256SUMS files (tests/update-feed.sh).
 #
 # When the siblings have moved ahead of go.mod (a dependency update in sdk or
 # connect), the checks use a tidied copy of go.mod and say so; the checkout is
@@ -34,6 +36,7 @@ export GOFLAGS="${GOFLAGS:+$GOFLAGS }-modfile=$work/mod/go.mod"
 
 go vet ./...
 go test -count=1 ./...
+tests/update-feed.sh
 
 # a synthetic version: <yyyy.m.d>-<code>
 VERSION=2026.1.1-1000000000 OUT_DIR="$work/out" scripts/build-release.sh arm64
