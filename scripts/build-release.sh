@@ -12,7 +12,8 @@
 # packs it with make-ipk.sh and make-apk.sh, and checks every file with
 # check-packages.py. <dir> then holds:
 #   urnetwork-openwrt-<version>-linux-<goarch>.tar.gz  the binary, LICENSE and
-#                                         NOTICE, which the feed Makefile downloads
+#                                         NOTICE, which the feed Makefile takes from
+#                                         the release's feed-sources archive
 #   urnetwork_<version>_<openwrt arch>.ipk  for opkg (OpenWrt 24.10 and older)
 #   urnetwork_<version>_<openwrt arch>.apk  for apk (OpenWrt 25.12, snapshots)
 #   bin/linux/<goarch>/urnetwork            the binaries, for checks

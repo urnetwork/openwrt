@@ -92,22 +92,29 @@ urnetwork set auto-update off
 
 ### By hand
 
-Every nightly release in
-[urnetwork/build](https://github.com/urnetwork/build/releases) carries the
-packages, one per OpenWrt package architecture: `urnetwork_<version>_<arch>.apk`
-for OpenWrt 25.12 and the snapshots, whose package manager is apk, and
-`urnetwork_<version>_<arch>.ipk` for OpenWrt 24.10 (opkg). The release's
-signed `BUILDER-SHA256SUMS` lists their sha256.
+Every [release](https://github.com/urnetwork/openwrt/releases) of this
+repository has the packages, one per OpenWrt package architecture:
+`urnetwork_<version>_<arch>.apk` for OpenWrt 25.12 and the snapshots, whose
+package manager is apk, and `urnetwork_<version>_<arch>.ipk` for OpenWrt 24.10
+(opkg), where `<version>` is `<yyyy.m.d>-<code>`. The release carries them in
+two archives, `urnetwork-openwrt-<version>-apk.tar` and
+`urnetwork-openwrt-<version>-ipk.tar` (a few hundred MB each), and its signed
+`SHA256SUMS` lists the sha256 of every package in them. The package feed
+serves each package by itself:
+
+- apk: `https://apt.ur.io/openwrt/apk/<arch>/urnetwork-<yyyy.m.d>-r<code>.apk`
+- opkg: `https://apt.ur.io/openwrt/opkg/<arch>/urnetwork_<version>_<arch>.ipk`
 
 On OpenWrt 25.12 or a snapshot, `cat /etc/apk/arch` shows the router's
 architecture (for example `aarch64_generic`). Download that package to the
 router, or copy it there from a computer (`scp -O <file> root@<router>:/tmp/`),
-and install it. The packages are not signed with an OpenWrt key, so apk needs
-`--allow-untrusted`; `sha256sum` of the file should match its line in the
-release's `BUILDER-SHA256SUMS`.
+and install it. A package by itself is not signed with an OpenWrt key (the
+feed's index is), so apk needs `--allow-untrusted`; `sha256sum` of the file
+should match the line for `urnetwork_<version>_<arch>.apk` in the release's
+`SHA256SUMS`.
 
 ```sh
-wget -O /tmp/urnetwork.apk https://github.com/urnetwork/build/releases/download/v<version>/urnetwork_<version>_<arch>.apk
+wget -O /tmp/urnetwork.apk https://apt.ur.io/openwrt/apk/<arch>/urnetwork-<yyyy.m.d>-r<code>.apk
 sha256sum /tmp/urnetwork.apk
 apk update
 apk add --allow-untrusted /tmp/urnetwork.apk
@@ -116,8 +123,10 @@ apk add --allow-untrusted /tmp/urnetwork.apk
 On OpenWrt 24.10, `opkg print-architecture` shows the architecture:
 
 ```sh
+wget -O /tmp/urnetwork_<version>_<arch>.ipk https://apt.ur.io/openwrt/opkg/<arch>/urnetwork_<version>_<arch>.ipk
+sha256sum /tmp/urnetwork_<version>_<arch>.ipk
 opkg update
-opkg install ./urnetwork_<version>_<arch>.ipk
+opkg install /tmp/urnetwork_<version>_<arch>.ipk
 ```
 
 A newer package installs over an older one the same way; the daemon restarts
@@ -137,11 +146,16 @@ make package/urnetwork/compile
 ```
 
 The feed package installs the official prebuilt binary for the target's CPU
-family, by the sha256 in `package/urnetwork/version.mk`; it does not compile
-it. The URnetwork sdk needs Go 1.27.4 and builds from sibling checkouts of its
-modules (the replace directives in `go.mod`), which the OpenWrt toolchain does
-not provide. `scripts/update-feed.sh <version>` points the feed at a
-published release.
+family; it does not compile it. It downloads the release's
+`urnetwork-openwrt-<version>-feed-sources.tar` (every CPU family's
+`urnetwork-openwrt-<version>-linux-<goarch>.tar.gz`, in one archive) and takes
+the family's archive from it, each checked by its sha256 in
+`package/urnetwork/version.mk`. The URnetwork sdk needs Go 1.27.4 and builds
+from sibling checkouts of its modules (the replace directives in `go.mod`),
+which the OpenWrt toolchain does not provide. `scripts/update-feed.sh
+<version>` points the feed at a published release, from its `SHA256SUMS`
+(releases published before the archives, with a file per architecture, have
+no feed-sources archive and are refused).
 
 ## Sign in
 
@@ -300,7 +314,12 @@ leaving nothing installed; and an update through the package manager.
 The nightly ([urnetwork/build](https://github.com/urnetwork/build)
 `all/run.sh`) builds and packs every architecture with
 `scripts/build-release.sh`, checks the files with `scripts/check-packages.py`
-and attaches them to its release:
+and attaches them to its release in one archive,
+`urnetwork-openwrt-<version>-packages.tar.gz`. The URnetwork release program
+(a manual run) publishes this repository's release from it: the `.ipk`
+files, the `.apk` files and the feed source archives in an archive each, with
+`SHA256SUMS` of the archives and every file in them, signed; then the package
+feed.
 
 ```sh
 VERSION=<yyyy.m.d>-<code> OUT_DIR=out scripts/build-release.sh            # every GOARCH below
@@ -310,7 +329,8 @@ VERSION=<yyyy.m.d>-<code> OUT_DIR=out scripts/build-release.sh mipsle     # some
 For each GOARCH it builds the static binary (`CGO_ENABLED=0`, `-trimpath`,
 `-X main.Version=<version>`), then `scripts/make-ipk.sh` writes
 `urnetwork-openwrt-<version>-linux-<goarch>.tar.gz` (the binary, LICENSE and
-NOTICE, which the feed downloads) and the `.ipk` files, and
+NOTICE, which the feed package downloads in the release's feed-sources
+archive) and the `.ipk` files, and
 `scripts/make-apk.sh` writes the `.apk` files (APK v3, version
 `<yyyy.m.d>-r<code>`, made by `apk mkpkg` in a pinned Alpine container, so it
 needs Docker). Both pack the same files and scripts as the feed package, one

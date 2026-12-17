@@ -7,8 +7,13 @@
 #   make package/urnetwork/compile
 #
 # The binary is the official prebuilt one from the urnetwork/openwrt release
-# for the target's CPU family, checked against the sha256 in version.mk. It is
-# not compiled here: the URnetwork sdk needs Go 1.27.4 and builds from sibling
+# for the target's CPU family: the release's urnetwork-openwrt-<version>-
+# feed-sources.tar (the feed source archives of every CPU family, in one
+# archive: a release carries a few archives, not a file per architecture) is
+# downloaded and checked against its sha256 in version.mk, and the family's
+# urnetwork-openwrt-<version>-linux-<goarch>.tar.gz is taken from it and
+# checked against its own sha256 there before it is unpacked. It is not
+# compiled here: the URnetwork sdk needs Go 1.27.4 and builds from sibling
 # checkouts of its modules (see README.md), neither of which the OpenWrt
 # toolchain provides. scripts/update-feed.sh <version> sets the version and the
 # hashes from a published release.
@@ -33,9 +38,10 @@ URNETWORK_GOARCH:=$(strip \
 	$(if $(filter mips64,$(ARCH)),mips64)))))))))
 
 URNETWORK_VC:=$(PKG_VERSION)-$(PKG_RELEASE)
-PKG_SOURCE:=urnetwork-openwrt-$(URNETWORK_VC)-linux-$(URNETWORK_GOARCH).tar.gz
+URNETWORK_TARBALL:=urnetwork-openwrt-$(URNETWORK_VC)-linux-$(URNETWORK_GOARCH).tar.gz
+PKG_SOURCE:=urnetwork-openwrt-$(URNETWORK_VC)-feed-sources.tar
 PKG_SOURCE_URL:=https://github.com/urnetwork/openwrt/releases/download/v$(URNETWORK_VC)/
-PKG_HASH:=$(URNETWORK_HASH_$(URNETWORK_GOARCH))
+PKG_HASH:=$(URNETWORK_SOURCES_HASH)
 PKG_BUILD_DIR:=$(BUILD_DIR)/urnetwork-openwrt-$(URNETWORK_VC)-$(URNETWORK_GOARCH)
 
 include $(INCLUDE_DIR)/package.mk
@@ -62,9 +68,12 @@ endef
 
 define Build/Prepare
 	$(if $(URNETWORK_GOARCH),,$(error urnetwork has no build for ARCH=$(ARCH)))
-	$(if $(PKG_HASH),,$(error no sha256 for $(URNETWORK_GOARCH) in version.mk: run scripts/update-feed.sh <version>))
+	$(if $(PKG_HASH),,$(error no sha256 of the feed sources in version.mk: run scripts/update-feed.sh <version>))
+	$(if $(URNETWORK_HASH_$(URNETWORK_GOARCH)),,$(error no sha256 for $(URNETWORK_GOARCH) in version.mk: run scripts/update-feed.sh <version>))
 	mkdir -p $(PKG_BUILD_DIR)
-	$(TAR) -xzf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR)
+	$(TAR) -xf $(DL_DIR)/$(PKG_SOURCE) -C $(PKG_BUILD_DIR) $(URNETWORK_TARBALL)
+	[ "$$$$($(MKHASH) sha256 $(PKG_BUILD_DIR)/$(URNETWORK_TARBALL))" = "$(URNETWORK_HASH_$(URNETWORK_GOARCH))" ] || { echo "urnetwork: $(URNETWORK_TARBALL) does not match its sha256 in version.mk" >&2; exit 1; }
+	$(TAR) -xzf $(PKG_BUILD_DIR)/$(URNETWORK_TARBALL) -C $(PKG_BUILD_DIR)
 endef
 
 define Build/Compile
