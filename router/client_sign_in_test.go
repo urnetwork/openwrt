@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/urnetwork/sdk"
+	"github.com/urnetwork/sdk/v2026"
 )
 
 // Synthetic sign-ins: the claims the platform's tokens carry, made up ids, and
