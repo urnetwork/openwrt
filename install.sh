@@ -107,7 +107,19 @@ main() {
 	esac
 
 	[ "$(id -u)" = 0 ] || refuse "run it as root"
-	grep -q "^DISTRIB_ID='OpenWrt'" /etc/openwrt_release 2>/dev/null || refuse "this router does not run OpenWrt"
+	# OpenWrt's version file. Firmware based on OpenWrt under another name has it
+	# too, with its own DISTRIB_ID: it goes on below, on a known architecture.
+	other_name=
+	if ! grep -q "^DISTRIB_ID='OpenWrt'" /etc/openwrt_release 2>/dev/null; then
+		grep -q '^DISTRIB_ID=' /etc/openwrt_release 2>/dev/null || refuse "this router does not run OpenWrt"
+		# the name is shown, so: printable ASCII only, without its quotes, 40 at most
+		other_name=$(sed -n 's/^DISTRIB_ID=//p' /etc/openwrt_release | head -n 1 | tr -cd ' -~' |
+			sed "s/^[\"']//; s/[\"']\$//" | cut -c 1-40)
+		case "$other_name" in
+		OpenWrt) other_name= ;;
+		'') other_name=unknown ;;
+		esac
+	fi
 	if [ -z "$usign_key" ] || [ -z "$apk_key" ]; then
 		refuse "the URnetwork package feed for OpenWrt is not open yet; install the package by hand: https://ur.io/install/openwrt"
 	fi
@@ -130,6 +142,20 @@ main() {
 	case "$arch" in
 	'' | *[!A-Za-z0-9_.-]*) refuse "this router's package architecture is unknown ('$arch')" ;;
 	esac
+	if [ -n "$other_name" ]; then
+		# the architectures a release has packages for (scripts/openwrt-arches.sh)
+		case "$arch" in
+		aarch64_cortex-a53 | aarch64_cortex-a72 | aarch64_cortex-a76 | aarch64_generic | \
+			arm_cortex-a5_vfpv4 | arm_cortex-a7 | arm_cortex-a7_neon-vfpv4 | arm_cortex-a7_vfpv4 | \
+			arm_cortex-a8_vfpv3 | arm_cortex-a9_neon | arm_cortex-a9_vfpv3-d16 | arm_cortex-a15_neon-vfpv4 | \
+			x86_64 | i386_pentium4 | \
+			mipsel_24kc | mipsel_24kc_24kf | mipsel_74kc | mipsel_mips32 | \
+			mips_24kc | mips_4kec | mips_mips32 | \
+			mips64el_mips64r2 | mips64_mips64r2 | mips64_octeonplus) ;;
+		*) refuse "this router's package architecture is unknown ('$arch')" ;;
+		esac
+		say "This firmware is based on OpenWrt but uses another name ($other_name). We haven't tested the installer on it."
+	fi
 
 	tmp=$(mktemp -d /tmp/urnetwork-install.XXXXXX) || refuse "cannot make a directory in /tmp"
 	trap 'rm -rf "$tmp"' EXIT
